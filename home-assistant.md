@@ -30,23 +30,29 @@ Szczegóły: [`hoymiles-hardware.md`](hoymiles-hardware.md).
 1. **Ustawienia → Dodatki (Aplikacje) → Sklep** → **Mosquitto broker** → Zainstaluj, włącz *Uruchamiaj przy starcie* i *Watchdog*.
 2. **Ustawienia → Urządzenia i usługi**: HA wykryje **MQTT** → Konfiguruj → potwierdź.
 
-## 3. Dodatek odczytu (lokalny)
+## 3. Dodatek odczytu `hoymiles2mqtt`
 
-1. Skopiuj katalog dodatku do `/addons/<nazwa>/` na HAOS (udział Samby `addons`, albo SSH).
-2. **Sklep → ⋮ → Sprawdź aktualizacje** → sekcja **Lokalne dodatki** → Zainstaluj → Uruchom.
+Kod jest w katalogu [`hoymiles2mqtt/`](hoymiles2mqtt), a to repozytorium jest **repozytorium dodatków Home Assistant**.
+
+1. **Ustawienia → Dodatki → Sklep → ⋮ → Repozytoria** → dodaj `https://github.com/strzempa/hoymiles-dts-modbus`.
+2. Zainstaluj **Hoymiles HIT to MQTT** → Konfiguracja → Uruchom.
 3. Opcje, które warto mieć:
 
    | Opcja | Znaczenie |
    |---|---|
    | `host` | adres sticka albo `auto` (szukanie po MAC / numerze seryjnym) |
-   | `serial` | numer seryjny falownika do potwierdzenia, że to ten host |
+   | `serial` | numer seryjny falownika do potwierdzenia, że to ten host (puste = dowolny) |
    | `interval` | co ile sekund odczyt (10 s) |
    | `base_topic` | np. `hoymiles` → `hoymiles/state`, `hoymiles/availability` |
+   | `forecast` | prognoza PV z Open-Meteo (współrzędne instalacji) |
+   | `tariff_g13` | stawki netto G13 z faktury → sensor ceny poboru |
 
 4. Dobre zachowanie pętli odczytu (sprawdzone w praktyce):
    - błąd odczytu → **nie nadpisuj** stanu w MQTT (HA trzyma ostatnią dobrą wartość),
    - po 3 błędach z rzędu → `availability = offline` (encje „niedostępne”),
    - po 6 błędach → szukaj sticka od nowa (zmiana adresu, restart sticka).
+
+Pełna dokumentacja dodatku: [`hoymiles2mqtt/DOCS.md`](hoymiles2mqtt/DOCS.md).
 
 ## 4. Encje, które warto mieć
 

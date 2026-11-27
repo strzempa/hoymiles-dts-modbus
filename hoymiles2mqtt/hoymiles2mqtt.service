@@ -1,0 +1,25 @@
+[Unit]
+Description=Hoymiles HIT (Modbus TCP) -> MQTT bridge for Home Assistant
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/hoymiles2mqtt
+Environment=HOYMILES_HOST=auto
+Environment=POLL_INTERVAL=10
+Environment=MQTT_HOST=homeassistant.local
+Environment=MQTT_PORT=1883
+Environment=MQTT_USER=mqtt
+Environment=MQTT_PASSWORD=change-me
+Environment=STATE_FILE=/var/lib/hoymiles2mqtt/energy.json
+Environment=LOG_LEVEL=info
+StateDirectory=hoymiles2mqtt
+ExecStart=/usr/bin/python3 /opt/hoymiles2mqtt/hoymiles2mqtt.py
+Restart=always
+RestartSec=10
+# resolve_host used ping/arp; keep the sandbox loose enough for raw sockets.
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
