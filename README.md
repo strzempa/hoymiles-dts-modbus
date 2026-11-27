@@ -24,9 +24,20 @@
 
 - [`README.md`](README.md) — mapa rejestrów (ten plik),
 - [`hoymiles-hardware.md`](hoymiles-hardware.md) — stick DTS-WL-G3, sieć, jak znaleźć falownik i jak z nim rozmawiać,
-- [`home-assistant.md`](home-assistant.md) — co zrobić, żeby falownik działał w Home Assistant (MQTT, panel Energia, karty).
+- [`home-assistant.md`](home-assistant.md) — co zrobić, żeby falownik działał w Home Assistant (MQTT, panel Energia, karty),
+- [`hoymiles2mqtt/`](hoymiles2mqtt) — **dodatek Home Assistant** (instalacja niżej, tylko odczyt).
 
-Kod, z którego pochodzi ta mapa (klient Modbus, odczyt, logger, monitor na macOS/Linux): [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor) — plik `hoymiles_hit.py`. To obserwacje z jednej instalacji, a nie dokumentacja producenta. Stan na **17.10.2026**.
+## Instalacja dodatku w Home Assistant
+
+[![Dodaj repozytorium do Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fstrzempa%2Fhoymiles-dts-modbus)
+
+1. **Ustawienia → Dodatki → Sklep → ⋮ → Repozytoria** → dodaj `https://github.com/strzempa/hoymiles-dts-modbus`.
+2. Zainstaluj **Hoymiles HIT to MQTT**, zostaw `host: auto` (albo wpisz IP sticka) i uruchom. Potrzebny dodatek **Mosquitto broker**.
+3. Szczegóły: [`hoymiles2mqtt/DOCS.md`](hoymiles2mqtt/DOCS.md).
+
+**EN:** Add this repository in *Settings → Add-ons → Add-on store → ⋮ → Repositories* and install **Hoymiles HIT to MQTT** (read-only).
+
+Kod, z którego pochodzi ta mapa (klient Modbus, odczyt, logger, monitor na macOS/Linux): [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor) — plik `hoymiles_hit.py`. To obserwacje z jednej instalacji, a nie dokumentacja producenta. Stan na **17.10.2026** (dodatek: 1.1.6, 27.11.2026).
 
 Oznaczenia pewności:
 

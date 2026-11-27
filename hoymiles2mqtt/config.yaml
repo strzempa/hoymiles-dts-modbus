@@ -1,0 +1,63 @@
+name: Hoymiles HIT to MQTT
+version: "1.1.6"
+slug: hoymiles2mqtt
+url: https://github.com/strzempa/hoymiles-dts-modbus
+description: Odczyt falownika Hoymiles HIT (np. HIT-10L-G3) (Modbus TCP, stick DTS-WL-G3) i publikacja do MQTT z auto-discovery Home Assistant. Prognoza produkcji i strefy G13.
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: services
+boot: auto
+# Sieć hosta: skrypt szuka sticka po ARP / skanie podsieci, gdy zmieni mu się
+# adres z DHCP. Z własnego mostka Dockera nie widziałby sąsiadów w LAN.
+host_network: true
+# Supervisor poda adres i login brokera Mosquitto (dodatek "Mosquitto broker").
+services:
+  - mqtt:need
+options:
+  host: auto
+  serial: ""
+  interval: 10
+  device_name: Falownik Hoymiles HIT
+  base_topic: hoymiles
+  log_level: info
+  forecast:
+    enabled: false
+    lat: 52.2297
+    lon: 21.0122
+  tariff_g13:
+    # zł/kWh NETTO (przykład: Tauron G13, 2026) -- wpisz stawki ze swojej faktury:
+    # energia + sieciowa zmienna + jakościowa + OZE + kogeneracyjna; VAT dolicza skrypt
+    price_morning_peak: 0.7336
+    price_evening_peak: 1.2130
+    price_offpeak: 0.5069
+    vat_pct: 23
+  mqtt_override:
+    enabled: false
+    host: core-mosquitto
+    port: 1883
+    user: ""
+    password: ""
+schema:
+  host: str
+  serial: str?
+  interval: float(3,300)
+  device_name: str
+  base_topic: str
+  log_level: list(debug|info|warning|error)
+  forecast:
+    enabled: bool
+    lat: float(-90,90)
+    lon: float(-180,180)
+  tariff_g13:
+    price_morning_peak: float(0,10)
+    price_evening_peak: float(0,10)
+    price_offpeak: float(0,10)
+    vat_pct: float(0,50)
+  mqtt_override:
+    enabled: bool
+    host: str
+    port: port
+    user: str?
+    password: password?
