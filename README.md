@@ -253,3 +253,10 @@ Jak ustalono moc baterii: zrzut całego bloku przez zachód słońca. 0x00C1 śl
 - Własne obserwacje: zrzuty całego bloku co ~30 s od 14.08.2026, testy przy znanych obciążeniach (ładowanie auta 11,9 kW), bilans DC baterii przez zachód słońca.
 
 Rejestry pochodzą z jednej instalacji: **HIT-10L-G3** (firmware 10502), stick **DTS-WL-G3** podłączony kablem, 3 trackery MPPT, bateria 16 kWh. Inne modele i wersje firmware mogą się różnić. Korzystasz na własne ryzyko; projekt niczego nie zapisuje do falownika.
+
+## Support
+
+Hoymiles DTS Modbus jest darmowy i bez reklam. Jeśli pomógł Ci odczytać falownik Hoymiles lokalnie w Home Assistant, możesz postawić mi kawę:
+
+[![Buy me a coffee on Ko-fi](https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/strzempa)
+[![Sponsor on GitHub](https://img.shields.io/badge/GitHub%20Sponsors-%E2%9D%A4-db61a2?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/strzempa)
