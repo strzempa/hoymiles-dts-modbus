@@ -1,262 +1,300 @@
-# Hoymiles HIT + stick DTS — mapa rejestrów Modbus TCP + integracja z Home Assistant
+🇬🇧 **English** | 🇵🇱 [Polski](README.pl.md)
 
-> **EN:** Register map of the **Hoymiles HIT-10L-G3** three-phase hybrid inverter (with battery), read locally over **Modbus TCP** through the **DTS-WL-G3** stick (port 502). Hoymiles publishes no map for the vendor block; everything below was reverse-engineered on one installation and cross-checked against physics (V×I = P per phase, sum of MPPTs = PV total, DC balance with the battery) and against the S-Miles app. **Read-only** — no register is ever written. Docs are in Polish — tables are mostly self-explanatory.
+# Hoymiles HIT + DTS stick — Modbus TCP register map + Home Assistant integration
+
+Register map of the **Hoymiles HIT-10L-G3** three-phase hybrid inverter (with battery), read locally over **Modbus TCP** through the **DTS-WL-G3** stick (port 502), plus a ready-to-install Home Assistant add-on (`hoymiles2mqtt`). Hoymiles publishes no map for the vendor block; everything below was reverse-engineered on one installation and cross-checked against physics (V×I = P per phase, sum of MPPTs = PV total, DC balance with the battery) and against the S-Miles app. The add-on is **read-only**; section 6 documents the **writable EMS settings** (mode, SOC limits, charge/discharge power) verified in 12.2026, with a small tool to change them locally.
 
 > [!IMPORTANT]
-> ## 🔎 SZUKAM INFORMACJI O POZOSTAŁYCH REJESTRACH — POMÓŻ!
+> ## 🔎 LOOKING FOR INFORMATION ABOUT THE REMAINING REGISTERS — PLEASE HELP!
 >
-> Ta mapa powstała metodą prób i obserwacji na jednej instalacji. **Wiele rejestrów jest wciąż nieznanych (❓) albo tylko prawdopodobnych (🟡).** Jeśli wiesz coś więcej, **odezwij się** — każda informacja pomoże mnie i innym użytkownikom falowników Hoymiles.
+> This map was built by trial and observation on a single installation. **Many registers are still unknown (❓) or only probable (🟡).** If you know anything more, **get in touch** — every piece of information helps me and other Hoymiles owners.
 >
-> Szczególnie szukam:
+> I'm especially looking for:
 >
-> - **liczników energii** (dziennej / całkowitej: PV, sieć, bateria) — dziś energię trzeba całkować z mocy,
-> - **pomiaru sieci** (import / eksport na przyłączu) — w bloku nie znalazłem rejestru wymiany z siecią,
-> - **temperatur** baterii / radiatora / BMS (kandydaci 0x0024, 0x0067–0x0069, 0x0071–0x0073),
-> - znaczenia **0x0060, 0x00A2, 0x00A4, 0x0079–0x007B, 0x00E8–0x00F0** i słów stanu **0x0005, 0x0019, 0x0025, 0x00F2–0x00F4**,
-> - **trybu pracy** (np. AI / zużycie własne / TOU) i **parametrów baterii** (Max. Charging Power, Min. SOC) — także, czy da się je zmienić lokalnie,
-> - oficjalnej albo nieoficjalnej **dokumentacji Modbus** Hoymiles dla HIT / HYS / HAS i sticka DTS-WL-G3 / DTS-Ultra.
+> - **energy counters** (daily / total: PV, grid, battery) — today energy has to be integrated from power,
+> - **grid measurement** (import / export at the connection point) — I found no grid exchange register in the block,
+> - battery / heatsink / BMS **temperatures** (candidates 0x0024, 0x0067–0x0069, 0x0071–0x0073),
+> - the meaning of **0x0060, 0x00A2, 0x00A4, 0x0079–0x007B, 0x00E8–0x00F0** and status words **0x0005, 0x0019, 0x0025, 0x00F2–0x00F4**,
+> - the remaining **holding registers** (section 6): the code S-Miles writes to 4300 for Time-of-Use, and how 4301 / 4302 behave,
+> - official or unofficial Hoymiles **Modbus documentation** for HIT / HYS / HAS and the DTS-WL-G3 / DTS-Ultra sticks.
 >
-> **Jak się odezwać:** załóż [Issue](../../issues) albo napisz na moim profilu GitHub [@strzempa](https://github.com/strzempa). Mile widziane zrzuty z S-Miles z dokładnym czasem, numery rejestrów i wartości, nawet „chyba”.
->
-> **EN:** 🔎 **I'm looking for information about the remaining registers!** Especially: energy counters (daily / total), a measured grid exchange register, battery / heatsink / BMS temperatures, the meaning of 0x0060, 0x00A2, 0x00A4, 0x0079–0x007B, 0x00E8–0x00F0 and status words 0x0005, 0x0019, 0x0025, 0x00F2–0x00F4, the working mode (AI / self-consumption / TOU) and battery parameters, and any Hoymiles Modbus documentation for HIT / HYS / HAS inverters and DTS sticks. **If you know anything, please open an [Issue](../../issues) or contact me via my GitHub profile [@strzempa](https://github.com/strzempa).** Thank you!
+> **How to reach me:** open an [Issue](../../issues) or contact me via my GitHub profile [@strzempa](https://github.com/strzempa). S-Miles screenshots with the exact time, register numbers and values are welcome, even "I think".
 
-**Dokumenty:**
+**Documents:**
 
-- [`README.md`](README.md) — mapa rejestrów (ten plik),
-- [`hoymiles-hardware.md`](hoymiles-hardware.md) — stick DTS-WL-G3, sieć, jak znaleźć falownik i jak z nim rozmawiać,
-- [`home-assistant.md`](home-assistant.md) — co zrobić, żeby falownik działał w Home Assistant (MQTT, panel Energia, karty),
-- [`hoymiles2mqtt/`](hoymiles2mqtt) — **dodatek Home Assistant** (instalacja niżej, tylko odczyt).
+- [`README.md`](README.md) — register map (this file; Polish: [`README.pl.md`](README.pl.md)),
+- [`hoymiles-hardware.md`](hoymiles-hardware.md) — DTS-WL-G3 stick, network, finding the inverter and talking to it (Polish),
+- [`home-assistant.md`](home-assistant.md) — getting the inverter into Home Assistant (MQTT, Energy dashboard, cards) (Polish),
+- [`hoymiles2mqtt/`](hoymiles2mqtt) — **Home Assistant add-on** (installation below, read-only),
+- [`tools/hoymiles_ems.py`](tools/hoymiles_ems.py) — read and **write** the EMS settings (mode, SOC limits, power) locally, without S-Miles (section 6).
 
-## Instalacja dodatku w Home Assistant
+## Installing the add-on in Home Assistant
 
-[![Dodaj repozytorium do Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fstrzempa%2Fhoymiles-dts-modbus)
+[![Add repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fstrzempa%2Fhoymiles-dts-modbus)
 
-1. **Ustawienia → Dodatki → Sklep → ⋮ → Repozytoria** → dodaj `https://github.com/strzempa/hoymiles-dts-modbus`.
-2. Zainstaluj **Hoymiles HIT to MQTT**, zostaw `host: auto` (albo wpisz IP sticka) i uruchom. Potrzebny dodatek **Mosquitto broker**.
-3. Szczegóły: [`hoymiles2mqtt/DOCS.md`](hoymiles2mqtt/DOCS.md).
+1. **Settings → Add-ons → Add-on store → ⋮ → Repositories** → add `https://github.com/strzempa/hoymiles-dts-modbus`.
+2. Install **Hoymiles HIT to MQTT**, leave `host: auto` (or enter the stick's IP) and start it. The **Mosquitto broker** add-on is required.
+3. Details: [`hoymiles2mqtt/DOCS.md`](hoymiles2mqtt/DOCS.md) (Polish).
 
-**EN:** Add this repository in *Settings → Add-ons → Add-on store → ⋮ → Repositories* and install **Hoymiles HIT to MQTT** (read-only).
+The code this map comes from (Modbus client, reader, logger, monitor for macOS/Linux): [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor) — file `hoymiles_hit.py`. These are observations from one installation, not manufacturer documentation. Status as of **17.10.2026** (add-on: 1.1.6, 27.11.2026).
 
-Kod, z którego pochodzi ta mapa (klient Modbus, odczyt, logger, monitor na macOS/Linux): [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor) — plik `hoymiles_hit.py`. To obserwacje z jednej instalacji, a nie dokumentacja producenta. Stan na **17.10.2026** (dodatek: 1.1.6, 27.11.2026).
+Confidence markers:
 
-Oznaczenia pewności:
-
-- ✅ **potwierdzone**: sprawdzone fizyką (V×I = P, sumy, bilans DC) albo z aplikacją S-Miles;
-- 🟡 **prawdopodobne**: zgadza się z obserwacją, ale nie ma twardego testu;
-- ❓ **nieznane**: rejestr się zmienia albo ma stałą wartość, znaczenie nieustalone.
+- ✅ **confirmed**: checked by physics (V×I = P, sums, DC balance) or against the S-Miles app;
+- 🟡 **probable**: matches observations, but no hard test;
+- ❓ **unknown**: the register changes or holds a constant value, meaning not established.
 
 ---
 
-## 1. Połączenie
+## 1. Connection
 
-- **Interfejs:** Modbus TCP, port **502** (jedyny otwarty port TCP sticka), unit id **1**.
-- **Jeden klient naraz.** Drugi klient (np. drugi skrypt, inny logger) dostaje ucięte odpowiedzi albo zerwane połączenie.
-- Stick **zamyka gniazdo po każdej transakcji** — każde zapytanie to nowe połączenie TCP. Na zapytanie o zły zakres **nie odsyła wyjątku Modbus, tylko milknie** — potrzebny krótki timeout (≈ 5 s).
-- **Maks. ~100 rejestrów w jednym zapytaniu** — powyżej stick ucina albo się wiesza. Czytać kawałkami.
-- Odpowiedź ~0,5 s na transakcję; odczyt co **10 s** jest bezpieczny.
-- Szczegóły sprzętu i sieci: [`hoymiles-hardware.md`](hoymiles-hardware.md).
+- **Interface:** Modbus TCP, port **502** (the stick's only open TCP port), unit id **1**.
+- **One client at a time.** A second client (another script, another logger) gets truncated responses or dropped connections.
+- The stick **closes the socket after every transaction** — every request is a new TCP connection. For an invalid range it **does not return a Modbus exception, it just goes silent** — use a short timeout (≈ 5 s).
+- **Max. ~100 registers per request** — above that the stick truncates or hangs. Read in chunks.
+- Response time ~0.5 s per transaction; polling every **10 s** is safe.
+- Hardware and network details: [`hoymiles-hardware.md`](hoymiles-hardware.md).
 
-### Dwie przestrzenie rejestrów
+### Two register spaces
 
-| Przestrzeń | Funkcja | Adresy | Co zawiera |
+| Space | Function | Addresses | Contents |
 |---|---|---|---|
-| **SunSpec** | FC 0x03 (holding) | od **40000** (`"SunS"`) | identyfikacja, tabliczka, status, temperatury, limit mocy |
-| **Blok producenta** | FC 0x04 (input) | **0x0000–0x00FF** | wszystkie pomiary na żywo: PV, AC, dom, bateria |
+| **SunSpec** | FC 0x03 (holding) | from **40000** (`"SunS"`) | identification, nameplate, status, temperatures, power limit |
+| **Vendor block** | FC 0x04 (input) | **0x0000–0x00FF** | all live measurements: PV, AC, house, battery |
 
-Firmware **10502** wypełnia modele SunSpec 1 / 702 / 703 / 704, ale **pomiary AC w modelu 701 stoją na zerze** — z 701 działają tylko stany i dwie temperatury. Pomiary na żywo są wyłącznie w bloku producenta.
+Firmware **10502** populates SunSpec models 1 / 702 / 703 / 704, but **AC measurements in model 701 stay at zero** — only states and two temperatures work in 701. Live measurements are only in the vendor block.
 
-### Typy danych (blok producenta)
+### Data types (vendor block)
 
-| Typ | Opis |
+| Type | Description |
 |---|---|
-| `u16` | słowo bez znaku |
-| `s16` | słowo ze znakiem (U2) — **dotyczy też prądów**: prądy bez znaku dają ~655 A przy małych ujemnych wartościach |
-| `V ×0.1` | napięcie w 0,1 V |
-| `A ×0.01` | prąd w 0,01 A, **ze znakiem** |
-| `W` | moc w W, ze znakiem |
-| `Hz ×0.01` | częstotliwość w 0,01 Hz |
-| `s32` | para słów: starsze (0 albo −1 = 0xFFFF) + młodsze; zachowuje się jak znak rozszerzony na 32 bity |
+| `u16` | unsigned word |
+| `s16` | signed word (two's complement) — **this applies to currents too**: reading currents unsigned gives ~655 A for small negative values |
+| `V ×0.1` | voltage in 0.1 V |
+| `A ×0.01` | current in 0.01 A, **signed** |
+| `W` | power in W, signed |
+| `Hz ×0.01` | frequency in 0.01 Hz |
+| `s32` | word pair: high (0 or −1 = 0xFFFF) + low; behaves like a sign-extended 32-bit value |
 
-**Wartość 5** w wielu nieużywanych rejestrach (0x0018, 0x001A, 0x0027–0x002D, …) wygląda na wypełniacz — rejestr nic nie mierzy.
-
----
-
-## 2. SunSpec (FC 0x03, od 40000) ✅
-
-Łańcuch modeli zaczyna się od sygnatury `SunS` w 40000–40001; potem pary (id modelu, długość). Ten falownik ogłasza 5 modeli.
-
-| Model | Pole | Offset w modelu | Opis | Pewność |
-|---|---|---|---|---|
-| 1 | Mn / Md / Opt / Vr / SN | 0 / 16 / 32 / 40 / 48 (ASCII) | producent, model, opcje, firmware, numer seryjny | ✅ |
-| 701 | St / InvSt / ConnSt | 1 / 2 / 3 | stan (0 OFF, 1 ON), stan falownika (1 OFF, 2 SLEEPING, 3 RUNNING, 4 THROTTLED, 5 SHUTTING_DOWN, 6 FAULT, 7 STANDBY), połączenie z siecią (1 = tak) | ✅ |
-| 701 | TmpAmb / TmpSnk | 33 / 35 (`s16`, °C) | temperatura otoczenia / radiatora | 🟡 (wartości realne, ale „otoczenie” to wnętrze obudowy) |
-| 701 | pomiary AC | — | **zawsze 0** w firmware 10502 | ✅ (nie używać) |
-| 702 | WMax / VAMax / VArMaxInj | 0 / 5 / 6 | moc znamionowa (W, VA, var) | ✅ |
-| 704 | WMaxLimPctEna / WMaxLimPct | 12 / 13 | limit mocy czynnej (włączony, %) | ✅ |
-| 704 | WMaxLimPct_SF | 52 | mnożnik skali dla limitu (10^SF) | ✅ |
-
-Offsety liczone od początku danych modelu (adres modelu + 2). Model 1, 702 i łańcuch modeli się nie zmieniają — wystarczy przeczytać raz; limit mocy to ustawienie, wystarczy co minutę.
+**Value 5** in many unused registers (0x0018, 0x001A, 0x0027–0x002D, …) looks like filler — the register measures nothing.
 
 ---
 
-## 3. Blok producenta (FC 0x04, 0x0000–0x00FF)
+## 2. SunSpec (FC 0x03, from 40000) ✅
 
-Mapa z odczytów 14.08–24.09.2026 (≈ 140 tys. zrzutów całego bloku co ~30 s, od nocy przez pełne słońce po ładowanie auta 11,9 kW). Czytane w praktyce: **0x0000–0x00C1** (194 rejestry = 2 transakcje).
+The model chain starts with the `SunS` signature at 40000–40001, followed by (model id, length) pairs. This inverter announces 5 models.
 
-### 3.1. PV — trzy trackery MPPT ✅
-
-| Adres | MPPT | Wielkość | Typ |
-|---|---|---|---|
-| 0x001B / 0x001C / 0x001D | 1 | napięcie / prąd / moc | V ×0.1 / A ×0.01 / W |
-| 0x001E / 0x001F / 0x0020 | 2 | napięcie / prąd / moc | V ×0.1 / A ×0.01 / W |
-| 0x0021 / 0x0022 / 0x0023 | 3 | napięcie / prąd / moc | V ×0.1 / A ×0.01 / W |
-| **0x00BF** | — | **moc PV łącznie** | W (suma MPPT ±12 W) |
-
-Kontrola: V×I = P na każdym trackerze; PV→AC sprawność stabilnie 94,8–95,0 %. Prąd MPPT potrafi być lekko ujemny w nocy (−0,02…−0,31 A) — czytać jako `s16`.
-
-### 3.2. Wyjście AC falownika (3 fazy) ✅
-
-| Adres | L1 | L2 | L3 | Typ |
+| Model | Field | Offset in model | Description | Confidence |
 |---|---|---|---|---|
-| napięcie | 0x0043 | 0x0044 | 0x0045 | V ×0.1 |
-| prąd | 0x0046 | 0x0047 | 0x0048 | A ×0.01, ze znakiem |
-| moc czynna | 0x004A | 0x004B | 0x004C | W, ze znakiem |
-| moc bierna | 0x004E | 0x004F | 0x0050 | var, ze znakiem 🟡 |
-| moc (kopia, `s32`) | 0x00C2:0x00C3 | 0x00C4:0x00C5 | 0x00C6:0x00C7 | W 🟡 (zgadza się z 0x004A–0x004C, r = 1,00) |
-| częstotliwość | 0x0041 | | | Hz ×0.01 |
+| 1 | Mn / Md / Opt / Vr / SN | 0 / 16 / 32 / 40 / 48 (ASCII) | manufacturer, model, options, firmware, serial number | ✅ |
+| 701 | St / InvSt / ConnSt | 1 / 2 / 3 | state (0 OFF, 1 ON), inverter state (1 OFF, 2 SLEEPING, 3 RUNNING, 4 THROTTLED, 5 SHUTTING_DOWN, 6 FAULT, 7 STANDBY), grid connection (1 = yes) | ✅ |
+| 701 | TmpAmb / TmpSnk | 33 / 35 (`s16`, °C) | ambient / heatsink temperature | 🟡 (realistic values, but "ambient" is inside the enclosure) |
+| 701 | AC measurements | — | **always 0** in firmware 10502 | ✅ (do not use) |
+| 702 | WMax / VAMax / VArMaxInj | 0 / 5 / 6 | rated power (W, VA, var) | ✅ |
+| 704 | WMaxLimPctEna / WMaxLimPct | 12 / 13 | active power limit (enabled, %) | ✅ |
+| 704 | WMaxLimPct_SF | 52 | scale factor for the limit (10^SF) | ✅ |
 
-Moc AC jest **ujemna**, gdy falownik pobiera z sieci (np. ładowanie baterii z sieci). Suma faz = moc wyjściowa falownika.
+Offsets are counted from the start of the model data (model address + 2). Model 1, 702 and the model chain don't change — reading them once is enough; the power limit is a setting, once a minute is enough.
 
-### 3.3. Sieć — napięcia ✅, wymiana mocy ❌ (nie ma)
+---
 
-| Adres | Wielkość | Typ | Pewność |
+## 3. Vendor block (FC 0x04, 0x0000–0x00FF)
+
+Map built from reads 14.08–24.09.2026 (≈ 140k dumps of the whole block every ~30 s, from night through full sun to 11.9 kW EV charging). Read in practice: **0x0000–0x00C1** (194 registers = 2 transactions).
+
+### 3.1. PV — three MPPT trackers ✅
+
+| Address | MPPT | Quantity | Type |
 |---|---|---|---|
-| 0x003E / 0x003F / 0x0040 | napięcie sieci L1 / L2 / L3 | V ×0.1 | ✅ |
-| 0x0042 | częstotliwość sieci | Hz ×0.01 | ✅ |
-| 0x0090 / 0x0091 / 0x0092 | trzeci zestaw napięć faz | V ×0.1 | 🟡 |
-| 0x00D7 / 0x00D8 / 0x00D9 | czwarty zestaw napięć faz | V ×0.1 | 🟡 |
-| 0x00DA | częstotliwość (kopia) | Hz ×0.01 | 🟡 |
+| 0x001B / 0x001C / 0x001D | 1 | voltage / current / power | V ×0.1 / A ×0.01 / W |
+| 0x001E / 0x001F / 0x0020 | 2 | voltage / current / power | V ×0.1 / A ×0.01 / W |
+| 0x0021 / 0x0022 / 0x0023 | 3 | voltage / current / power | V ×0.1 / A ×0.01 / W |
+| **0x00BF** | — | **total PV power** | W (sum of MPPTs ±12 W) |
 
-**Moc wymiany z siecią nie jest mierzona w żadnym znalezionym rejestrze.** Sprawdzone na dwóch punktach pracy różniących się o 2,4 kW PV: żaden rejestr 16- ani 32-bitowy nie śledzi (PV − dom). Trzeba ją **wyliczyć**:
+Check: V×I = P on every tracker; PV→AC efficiency is a steady 94.8–95.0 %. MPPT current can be slightly negative at night (−0.02…−0.31 A) — read as `s16`.
+
+### 3.2. Inverter AC output (3 phases) ✅
+
+| Address | L1 | L2 | L3 | Type |
+|---|---|---|---|---|
+| voltage | 0x0043 | 0x0044 | 0x0045 | V ×0.1 |
+| current | 0x0046 | 0x0047 | 0x0048 | A ×0.01, signed |
+| active power | 0x004A | 0x004B | 0x004C | W, signed |
+| reactive power | 0x004E | 0x004F | 0x0050 | var, signed 🟡 |
+| power (copy, `s32`) | 0x00C2:0x00C3 | 0x00C4:0x00C5 | 0x00C6:0x00C7 | W 🟡 (matches 0x004A–0x004C, r = 1.00) |
+| frequency | 0x0041 | | | Hz ×0.01 |
+
+AC power is **negative** when the inverter draws from the grid (e.g. charging the battery from the grid). Sum of phases = inverter output power.
+
+### 3.3. Grid — voltages ✅, power exchange ❌ (not available)
+
+| Address | Quantity | Type | Confidence |
+|---|---|---|---|
+| 0x003E / 0x003F / 0x0040 | grid voltage L1 / L2 / L3 | V ×0.1 | ✅ |
+| 0x0042 | grid frequency | Hz ×0.01 | ✅ |
+| 0x0090 / 0x0091 / 0x0092 | third set of phase voltages | V ×0.1 | 🟡 |
+| 0x00D7 / 0x00D8 / 0x00D9 | fourth set of phase voltages | V ×0.1 | 🟡 |
+| 0x00DA | frequency (copy) | Hz ×0.01 | 🟡 |
+
+**Grid exchange power is not measured in any register found.** Checked at two operating points 2.4 kW of PV apart: no 16- or 32-bit register tracks (PV − house). It has to be **calculated**:
 
 ```
-sieć [W] = moc AC falownika (0x004A+0x004B+0x004C) − zużycie domu (0x00B6)
-          dodatnia = oddawanie do sieci, ujemna = pobór
+grid [W] = inverter AC power (0x004A+0x004B+0x004C) − house consumption (0x00B6)
+           positive = export to the grid, negative = import
 ```
 
-To działa także przy pracy baterii: moc AC jest mierzona po stronie AC, więc zawiera to, co oddaje bateria (bilans DC to potwierdza).
+This also works with the battery active: AC power is measured on the AC side, so it includes what the battery delivers (the DC balance confirms it).
 
-### 3.4. Zużycie domu (obciążenie) ✅
+### 3.4. House consumption (load) ✅
 
-| Adres | L1 | L2 | L3 | Typ |
+| Address | L1 | L2 | L3 | Type |
 |---|---|---|---|---|
-| napięcie | 0x0051 | 0x0052 | 0x0053 | V ×0.1 |
-| prąd | 0x0054 | 0x0055 | 0x0056 | A ×0.01 |
-| moc pozorna S | 0x0058 | 0x0059 | 0x005A | VA (S = V×I z dokładnością 0,2 %) |
-| **moc czynna P** | **0x005C** | **0x005D** | **0x005E** | **W** |
-| **moc czynna łącznie** | **0x00B6** | | | **W** (= suma 0x005C–0x005E w każdej próbce) |
+| voltage | 0x0051 | 0x0052 | 0x0053 | V ×0.1 |
+| current | 0x0054 | 0x0055 | 0x0056 | A ×0.01 |
+| apparent power S | 0x0058 | 0x0059 | 0x005A | VA (S = V×I within 0.2 %) |
+| **active power P** | **0x005C** | **0x005D** | **0x005E** | **W** |
+| **total active power** | **0x00B6** | | | **W** (= sum of 0x005C–0x005E in every sample) |
 
 > [!WARNING]
-> **0x005C–0x005E to moc CZYNNA, nie bierna.** Łatwo się pomylić (bo leżą po mocy pozornej). Dowody: (a) ich suma = 0x00B6 w każdej próbce, (b) P/S rośnie z obciążeniem jak cos φ: 0,51 przy 0,5–1 kVA (noc, zasilacze), 0,89 przy 2–4 kVA, 0,998 przy 11,9 kVA (ładowarka auta). 0x00B6 zgadza się z „zużyciem” w S-Miles (11 869 W vs 11,89 kW). Traktowanie ich jako mocy biernej i liczenie √(S²−Q²) daje **moc bierną zamiast czynnej** — w nocy zawyża, a ładowanie auta 11,9 kW pokazuje jako ~750 W.
+> **0x005C–0x005E are ACTIVE power, not reactive.** Easy to get wrong (they sit right after apparent power). Evidence: (a) their sum = 0x00B6 in every sample, (b) P/S grows with load like cos φ: 0.51 at 0.5–1 kVA (night, power supplies), 0.89 at 2–4 kVA, 0.998 at 11.9 kVA (EV charger). 0x00B6 matches "consumption" in S-Miles (11,869 W vs 11.89 kW). Treating them as reactive power and computing √(S²−Q²) yields **reactive instead of active power** — it overstates at night and shows 11.9 kW EV charging as ~750 W.
 
-S-Miles nie dolicza do domu ~65 W poboru własnego falownika — drobne różnice z aplikacją są normalne.
+S-Miles does not add the inverter's own ~65 W consumption to the house — small differences from the app are normal.
 
-### 3.5. Bateria ✅ / 🟡
+### 3.5. Battery ✅ / 🟡
 
-| Adres | Wielkość | Typ | Pewność |
+| Address | Quantity | Type | Confidence |
 |---|---|---|---|
-| **0x00C1** | **moc baterii (strona DC)** | W, `s16` (z 0x00C0 jako `s32`) | ✅ **dodatnia = rozładowanie, ujemna = ładowanie** |
-| 0x0033 | moc baterii (kopia, ±12 W) | W, `s16` (z 0x0032 jako `s32`) | ✅ |
-| **0x009F** | **SOC** | % | ✅ (10–100; zgadza się z S-Miles) |
-| 0x00B4 | SOC (kopia) | % | ✅ |
-| 0x003A / 0x003B | napięcie baterii / szyny DC | V ×0.1 (380–452 V) | 🟡 |
-| 0x003C | suma 0x003A + 0x003B (napięcie szyny DC?) | V ×0.1 | 🟡 |
-| 0x00D3 / 0x00D4 / 0x00F1 | kolejne kopie napięcia baterii | V ×0.1 | 🟡 |
-| 0x0031 | ±15 800, `r = 1,00` z mocą baterii (z 0x0030 jako `s32`) → **prąd baterii**? | ? | ❓ |
-| 0x00A4 | 0–8546, rośnie z SOC (r = 0,82) → **energia w baterii [Wh]**? | ? | ❓ |
-| 0x002E | 500–571, koreluje z SOC (r = 0,87) | ? | ❓ |
-| 0x0024 | 283–389, koreluje z SOC (r = 0,76) → **temperatura baterii ×0,1 °C**? | ? | ❓ |
+| **0x00C1** | **battery power (DC side)** | W, `s16` (with 0x00C0 as `s32`) | ✅ **positive = discharging, negative = charging** |
+| 0x0033 | battery power (copy, ±12 W) | W, `s16` (with 0x0032 as `s32`) | ✅ |
+| **0x009F** | **SOC** | % | ✅ (10–100; matches S-Miles) |
+| 0x00B4 | SOC (copy) | % | ✅ |
+| 0x003A / 0x003B | battery / DC bus voltage | V ×0.1 (380–452 V) | 🟡 |
+| 0x003C | sum of 0x003A + 0x003B (DC bus voltage?) | V ×0.1 | 🟡 |
+| 0x00D3 / 0x00D4 / 0x00F1 | more copies of battery voltage | V ×0.1 | 🟡 |
+| 0x0031 | ±15,800, `r = 1.00` with battery power (with 0x0030 as `s32`) → **battery current**? | ? | ❓ |
+| 0x00A4 | 0–8546, grows with SOC (r = 0.82) → **energy stored in the battery [Wh]**? | ? | ❓ |
+| 0x002E | 500–571, correlates with SOC (r = 0.87) | ? | ❓ |
+| 0x0024 | 283–389, correlates with SOC (r = 0.76) → **battery temperature ×0.1 °C**? | ? | ❓ |
 
-Jak ustalono moc baterii: zrzut całego bloku przez zachód słońca. 0x00C1 śledzi (AC − PV × 0,95) z r = 0,9999 przez cały wieczorny rozładunek, stoi na 0 przy pełnej i bezczynnej baterii, a stosunek do strony AC jest stały (≈ 92 % — straty DC→AC). Przy ładowaniu jest ujemna, a każdy wzrost SOC w danych przypada na wartość ujemną.
+How battery power was established: a dump of the whole block across sunset. 0x00C1 tracks (AC − PV × 0.95) with r = 0.9999 through the whole evening discharge, stays at 0 when the battery is full and idle, and the ratio to the AC side is constant (≈ 92 % — DC→AC losses). It is negative while charging, and every SOC increase in the data falls on a negative value.
 
-**Pojemności baterii nie ma w żadnym znanym rejestrze** (tu: 16 kWh z tabliczki).
+**Battery capacity is not in any known register** (here: 16 kWh from the nameplate).
 
-### 3.6. Temperatury i inne kandydaty ❓
+### 3.6. Temperatures and other candidates ❓
 
-| Adres | Zakres | Obserwacja | Hipoteza |
+| Address | Range | Observation | Hypothesis |
 |---|---|---|---|
-| 0x0067 / 0x0068 / 0x0069 | 4–47 | wolnozmienne, jak temperatura | temperatury (°C) — moduły / fazy? |
-| 0x0071 / 0x0072 / 0x0073 | 33–62 | rosną z PV (r ≈ 0,5–0,7) | temperatury radiatora / IGBT (°C)? |
-| 0x006A / 0x006B / 0x006C | −65…+48 | ze znakiem, per faza | ? |
-| 0x0060 | 5184–6279 | prawie stałe, lekko z PV (r = 0,71); raz trafiło w moc eksportu — przypadek | ❓ |
-| 0x0062 | 6445 / 6451 | dwie wartości | ❓ |
-| 0x0064 | 9966–10008 | blisko 10 000 | współczynnik mocy ×10⁻⁴? |
-| 0x0074 / 0x00FC | 1195–1216 | wolnozmienne | ❓ |
-| 0x0079 / 0x007A / 0x007B | 0–11 741 | schodkowe, mało wartości, rosną w ciągu dnia | **energia dzienna MPPT 1–3 [Wh]**? |
-| 0x007D / 0x007E / 0x007F | −378…+354 | ze znakiem, per faza | moc bierna / niezrównoważenie? |
-| 0x0080 / 0x0081 / 0x0082 | −35…+39 | ze znakiem, per faza | ❓ |
-| 0x00A2 | 0–10 000 | ≈ 0,95 × suma mocy faz, 0 w nocy, sufit 10 000 | moc dostępna / limit? |
-| 0x00E8 / 0x00E9 / 0x00EA | 1603–2808 | per faza | ❓ |
-| 0x00EB–0x00ED, 0x00EE–0x00F0 | ±160, −523…+556 | per faza, ze znakiem | ❓ |
+| 0x0067 / 0x0068 / 0x0069 | 4–47 | slow-changing, like a temperature | temperatures (°C) — modules / phases? |
+| 0x0071 / 0x0072 / 0x0073 | 33–62 | grow with PV (r ≈ 0.5–0.7) | heatsink / IGBT temperatures (°C)? |
+| 0x006A / 0x006B / 0x006C | −65…+48 | signed, per phase | ? |
+| 0x0060 | 5184–6279 | nearly constant, slightly with PV (r = 0.71); once matched export power — coincidence | ❓ |
+| 0x0062 | 6445 / 6451 | two values | ❓ |
+| 0x0064 | 9966–10008 | close to 10,000 | power factor ×10⁻⁴? |
+| 0x0074 / 0x00FC | 1195–1216 | slow-changing | ❓ |
+| 0x0079 / 0x007A / 0x007B | 0–11,741 | stepwise, few values, grow during the day | **daily MPPT 1–3 energy [Wh]**? |
+| 0x007D / 0x007E / 0x007F | −378…+354 | signed, per phase | reactive power / imbalance? |
+| 0x0080 / 0x0081 / 0x0082 | −35…+39 | signed, per phase | ❓ |
+| 0x00A2 | 0–10,000 | ≈ 0.95 × sum of phase powers, 0 at night, ceiling 10,000 | available power / limit? |
+| 0x00E8 / 0x00E9 / 0x00EA | 1603–2808 | per phase | ❓ |
+| 0x00EB–0x00ED, 0x00EE–0x00F0 | ±160, −523…+556 | per phase, signed | ❓ |
 
-### 3.7. Słowa stanu i stałe ❓
+### 3.7. Status words and constants ❓
 
-| Adres | Wartości | Hipoteza |
+| Address | Values | Hypothesis |
 |---|---|---|
-| 0x0005 | 8–13 | stan / tryb pracy |
-| 0x000E / 0x000F / 0x0010 | 0 / 1 | flagi |
-| 0x0019 | 0–7 | stan falownika (jak InvSt?) |
-| 0x0025 | 0–3, r = 0,93 z PV | etap pracy PV (noc / start / produkcja)? |
-| 0x00F2 | 1474–1558 (4 wartości) | ❓ |
-| 0x00F3 / 0x00F4 | 1–4 | tryb pracy baterii / falownika? |
-| 0x0030, 0x0032, 0x006D–0x006F, 0x00AE–0x00B3, 0x00C0–0x00C6 (parzyste) | 0 / −1 | starsze słowa wartości `s32` (znak) |
-| 0x0000–0x0007, 0x000D, 0x0066, 0x0097, 0x0098, 0x00C9, 0x00CA | stałe (np. 10300, 10000, 9009, 8720, 10200, 1011, 10106, 10071) | wersje firmware / sprzętu, model? |
+| 0x0005 | 8–13 | state / operating mode |
+| 0x000E / 0x000F / 0x0010 | 0 / 1 | flags |
+| 0x0019 | 0–7 | inverter state (like InvSt?) |
+| 0x0025 | 0–3, r = 0.93 with PV | PV operating stage (night / start / production)? |
+| 0x00F2 | 1474–1558 (4 values) | ❓ |
+| 0x00F3 / 0x00F4 | 1–4 | battery / inverter operating mode? |
+| 0x0030, 0x0032, 0x006D–0x006F, 0x00AE–0x00B3, 0x00C0–0x00C6 (even) | 0 / −1 | high words of `s32` values (sign) |
+| 0x0000–0x0007, 0x000D, 0x0066, 0x0097, 0x0098, 0x00C9, 0x00CA | constants (e.g. 10300, 10000, 9009, 8720, 10200, 1011, 10106, 10071) | firmware / hardware versions, model? |
 | 0x0076–0x0078 = 0x00F5, 0x00FA, 0x00FB | 508 / 149 / 708 (±1) | ❓ |
 
-**Nic nie było zapisywane.** Nie wiadomo, czy blok producenta albo SunSpec 704 przyjmuje zapis przez stick — **nie testować na działającej instalacji bez pewności**.
+**Nothing was ever written.** It is unknown whether the vendor block or SunSpec 704 accepts writes through the stick — **don't test on a live installation without being sure**.
 
 ---
 
-## 4. Ważne pułapki
+## 4. Important pitfalls
 
-- **Nie ratuj uciętej odpowiedzi.** Odpowiedź krótsza o parzystą liczbę bajtów rozpakuje się „poprawnie”, a sklejone kawałki przesuną wszystkie dalsze rejestry — wychodzi sieć 500 V albo 24 Hz zamiast błędu. Sprawdzać transaction id, kod funkcji, długość i liczbę bajtów; przy niezgodności **odrzucić próbkę**.
-- **Prądy są ze znakiem** (`s16`), także prądy MPPT w nocy.
-- **Sieci nie ma w rejestrach** — tylko wyliczenie (sekcja 3.3).
-- **Energii (kWh) nie ma w rejestrach** (albo jej nie znaleźliśmy) — liczyć całką z mocy (trapezy, bez łatania przerw > 2 min).
-- **Tryb AI falownika** (w S-Miles) sam ładuje baterię z sieci i wieczorem sprzedaje ją do sieci — moc AC i moc baterii mogą być duże przy zerowym PV. To normalne, nie błąd odczytu.
-- **Jeden klient Modbus** — wyłącz inne loggery, zanim podłączysz Home Assistant.
-
----
-
-## 5. Do zrobienia
-
-- Znaleźć liczniki energii (dziennej / całkowitej) — kandydaci 0x0079–0x007B.
-- Potwierdzić prąd baterii (0x0030:0x0031), energię w baterii (0x00A4) i temperatury (0x0024, 0x0067–0x0069, 0x0071–0x0073) — porównać z S-Miles w tej samej minucie.
-- Rozszyfrować słowa stanu 0x0005, 0x0019, 0x0025, 0x00F2–0x00F4 (zmiana trybu w S-Miles i obserwacja bloku).
-- Sprawdzić, czy istnieją rejestry poza 0x00FF i inne przestrzenie (FC 0x03 poniżej 40000).
-- Ustalić, czy tryb pracy i parametry baterii (Max. Charging Power, Min. SOC) są w ogóle widoczne lokalnie.
+- **Don't salvage a truncated response.** A response short by an even number of bytes unpacks "correctly", and stitched pieces shift all following registers — you get a 500 V grid or 24 Hz instead of an error. Check the transaction id, function code, length and byte count; on mismatch **discard the sample**.
+- **Currents are signed** (`s16`), including MPPT currents at night.
+- **The grid is not in the registers** — only a calculation (section 3.3).
+- **Energy (kWh) is not in the registers** (or we haven't found it) — integrate power (trapezoids, don't bridge gaps > 2 min).
+- **The inverter's AI mode** (in S-Miles) charges the battery from the grid by itself and sells it back in the evening — AC power and battery power can be large with zero PV. That's normal, not a read error.
+- **One Modbus client** — stop other loggers before connecting Home Assistant.
 
 ---
 
-## Historia zmian
+## 5. To do
 
-- **17.10.2026:** pierwsza wersja repo: mapa z `hoymiles_hit.py` (HoymilesMonitor) i dodatku `hoymiles2mqtt` 1.1.3; statystyki całego bloku 0x0000–0x00FF z ≈ 35 tys. zrzutów (14.08–24.09.2026) → tabele kandydatów ❓.
-- **16.10.2026:** prądy czytane jako `s16` (wcześniej ~655 A przy małych ujemnych prądach).
-- **24.09.2026:** 0x005C–0x005E rozpoznane jako moc czynna domu (wcześniej błędnie jako bierna).
+- Find the energy counters (daily / total) — candidates 0x0079–0x007B.
+- Confirm battery current (0x0030:0x0031), stored energy (0x00A4) and temperatures (0x0024, 0x0067–0x0069, 0x0071–0x0073) — compare with S-Miles in the same minute.
+- Decode status words 0x0005, 0x0019, 0x0025, 0x00F2–0x00F4 (change the mode in S-Miles and watch the block).
+- Check whether registers exist beyond 0x00FF and in other spaces (FC 0x03 below 40000).
+- ~~Establish whether the working mode and battery parameters are visible locally~~ — yes, and writable (section 6).
+- Confirm how 4301 (self-use minimum SOC) and 4302 (backup SOC) behave; find the 4300 value S-Miles uses for Time-of-Use.
 
 ---
 
-## Źródła i podziękowania
+## 6. Holding registers (FC 0x03) — EMS / battery settings, read ✅ and WRITE ✅
 
-- Specyfikacja **SunSpec** (modele 1, 701–704) — sunspec.org.
-- Aplikacja **S-Miles** (Hoymiles) — porównanie wartości w tej samej minucie.
-- Własne obserwacje: zrzuty całego bloku co ~30 s od 14.08.2026, testy przy znanych obciążeniach (ładowanie auta 11,9 kW), bilans DC baterii przez zachód słońca.
+The settings S-Miles changes (working mode, SOC limits, charge/discharge power) live in holding registers and can be **read and written locally** through the same stick — no cloud. Map from [rutkowskikorneliusz/hoymiles-hit-modbus](https://github.com/rutkowskikorneliusz/hoymiles-hit-modbus) and PyPI `hoymiles-g3-modbus-tcp`; **writes verified on a real HIT-10L-G3 + DTS-WL-G3 in 12.2026** (each change confirmed in the S-Miles app).
 
-Rejestry pochodzą z jednej instalacji: **HIT-10L-G3** (firmware 10502), stick **DTS-WL-G3** podłączony kablem, 3 trackery MPPT, bateria 16 kWh. Inne modele i wersje firmware mogą się różnić. Korzystasz na własne ryzyko; projekt niczego nie zapisuje do falownika.
+| Reg | Meaning | Unit / values | Write tested |
+|---|---|---|---|
+| 258 | grid code (GCF) enabled | 0/1 | — |
+| 259 | export limit | ×0.1 % (1000 = 100 %) | — (reported locked) |
+| 306 / 307 | max. battery charge / discharge power | ×0.1 % | — |
+| 308 / 309 | SOC max / min | % | — |
+| 310 | grid charge power at low SOC | W | — |
+| 311 | SOC at which low-SOC grid charging starts | % | — |
+| **4300** | **EMS mode**: 0 self-use, 3 off-grid, 4 grid charge, 5 grid discharge (S-Miles TOU shows its own code) | enum | ✅ 0, 4, 5 |
+| 4301 | minimum SOC in self-use | % | 🟡 written, behaviour being verified |
+| 4302 | backup SOC | % | — |
+| **4303** | grid charge: target SOC (charging stops when exceeded) | % | ✅ |
+| **4304** | grid charge power | ×0.1 % of 10 kW (300 = 3.0 kW) | ✅ |
+| **4305** | grid discharge: stop SOC | % | ✅ |
+| **4306** | grid discharge power | ×0.1 % of 10 kW (300 = 3.0 kW) | ✅ |
+| 4100–4102 | battery type / BMS / capacity | —, —, ×0.1 kWh | — |
+
+What we observed:
+
+- **Mode changes act within seconds** and S-Miles shows them (4300=4 → "forced charging", 4300=5 → "forced discharging", 0 → "self-consumption"). The cloud writes the same registers — changes made in S-Miles are visible locally.
+- **Power scale differs from S-Miles TOU:** `4304=300` gave a steady **3.0 kW** into the battery, while the S-Miles Time-of-Use window set to "30 %" charged at about 1.7 kW.
+- Grid charge stops once SOC exceeds 4303; grid discharge stops at 4305.
+- **Use FC16** (write multiple, 1 register). The stick *executes* FC06 but closes the connection without replying.
+- Write order: thresholds first, mode (4300) last. Read back afterwards.
+- Writes may end up in flash — don't write every few seconds. A few changes per day is the same load S-Miles generates.
+- At low SOC (20–22 %) the BMS SOC moves in steps (~5 min per 1 % at 3 kW) — don't use 1 % targets near the minimum for tests.
+
+Tool: [`tools/hoymiles_ems.py`](tools/hoymiles_ems.py) — `read`, `backup FILE`, `write REG=VAL …`, `restore FILE` (standard library only, whitelist of registers and ranges, read-back check). **Make a backup before the first write and use your own safety limits.**
+
+---
+
+## Changelog
+
+- **11.12.2026:** section 6 — holding registers with EMS settings; local writes (mode 0/4/5, 4303–4306) verified on a real HIT-10L-G3 and confirmed in S-Miles; `tools/hoymiles_ems.py`.
+- **27.11.2026:** the repository is now a Home Assistant add-on repository (`hoymiles2mqtt` 1.1.6, read-only); README in English and Polish.
+- **17.10.2026:** first version of the repo: map from `hoymiles_hit.py` (HoymilesMonitor) and the `hoymiles2mqtt` add-on 1.1.3; statistics of the whole 0x0000–0x00FF block from ≈ 35k dumps (14.08–24.09.2026) → candidate tables ❓.
+- **16.10.2026:** currents read as `s16` (previously ~655 A for small negative currents).
+- **24.09.2026:** 0x005C–0x005E identified as the house's active power (previously wrongly as reactive).
+
+---
+
+## Sources and thanks
+
+- **SunSpec** specification (models 1, 701–704) — sunspec.org.
+- Holding register map: [rutkowskikorneliusz/hoymiles-hit-modbus](https://github.com/rutkowskikorneliusz/hoymiles-hit-modbus), PyPI `hoymiles-g3-modbus-tcp`.
+- **S-Miles** app (Hoymiles) — comparison of values in the same minute.
+- Own observations: whole-block dumps every ~30 s since 14.08.2026, tests at known loads (11.9 kW EV charging), battery DC balance across sunset.
+
+Registers come from one installation: **HIT-10L-G3** (firmware 10502), **DTS-WL-G3** stick connected by cable, 3 MPPT trackers, 16 kWh battery. Other models and firmware versions may differ. Use at your own risk; the add-on only reads, and `tools/hoymiles_ems.py` writes only when you tell it to. License: MIT ([LICENSE](LICENSE)).
 
 ## Support
 
-Hoymiles DTS Modbus jest darmowy i bez reklam. Jeśli pomógł Ci odczytać falownik Hoymiles lokalnie w Home Assistant, możesz postawić mi kawę:
+Hoymiles DTS Modbus is free and has no ads. If it helped you read your Hoymiles inverter locally in Home Assistant, you can buy me a coffee:
 
 [![Buy me a coffee on Ko-fi](https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/strzempa)
 [![Sponsor on GitHub](https://img.shields.io/badge/GitHub%20Sponsors-%E2%9D%A4-db61a2?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/strzempa)
