@@ -11,7 +11,7 @@ falownik HIT ── stick DTS-WL-G3 ──(Modbus TCP :502)──▶ dodatek „
                                               Home Assistant (MQTT Discovery)
 ```
 
-Dodatek to lokalny add-on HAOS: co 10 s czyta blok producenta (mapa w [`README.md`](README.md)), spłaszcza wynik do JSON-a, publikuje go do MQTT i ogłasza encje przez **MQTT Discovery** — nic nie trzeba wpisywać do `configuration.yaml`. Logika odczytu jest w `hoymiles_hit.py` z [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor).
+Dodatek to lokalny add-on HAOS: co 10 s czyta blok producenta (mapa w [`README.pl.md`](README.pl.md)), spłaszcza wynik do JSON-a, publikuje go do MQTT i ogłasza encje przez **MQTT Discovery** — nic nie trzeba wpisywać do `configuration.yaml`. Logika odczytu jest w `hoymiles_hit.py` z [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor).
 
 Można też użyć gotowej integracji **Modbus** w HA i zdefiniować rejestry z mapy ręcznie — ale trzeba wtedy pilnować limitu 100 rejestrów, znaków (`s16`) i wyliczenia mocy sieci (szablon).
 

@@ -13,7 +13,7 @@ Jak dostać się lokalnie do falownika **Hoymiles HIT-10L-G3** (hybryda 3-fazowa
 
 - **Jedyny otwarty port TCP: 502 (Modbus TCP).** Nie ma lokalnego API HTTP ani MQTT.
 - Unit id **1**.
-- Dwie przestrzenie rejestrów: **SunSpec** (FC 0x03 od 40000) i **blok producenta** (FC 0x04 od 0x0000) — mapa w [`README.md`](README.md).
+- Dwie przestrzenie rejestrów: **SunSpec** (FC 0x03 od 40000) i **blok producenta** (FC 0x04 od 0x0000) — mapa w [`README.pl.md`](README.pl.md).
 - Stick dalej wysyła dane do chmury Hoymiles; lokalny odczyt tego nie zmienia.
 
 ## Zachowanie sticka (ważne dla programisty)
@@ -53,5 +53,5 @@ Program w [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor
 
 ## Co dalej (software)
 
-- Mapa rejestrów: [`README.md`](README.md).
+- Mapa rejestrów: [`README.pl.md`](README.pl.md).
 - Home Assistant: [`home-assistant.md`](home-assistant.md).

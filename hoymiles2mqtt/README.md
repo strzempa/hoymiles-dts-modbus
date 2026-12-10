@@ -5,4 +5,4 @@ PV per MPPT, fazy, zużycie domu, bateria (SOC, moc), wyliczona wymiana z sieci�
 
 **EN:** Home Assistant add-on for Hoymiles HIT hybrid inverters over Modbus TCP (DTS-WL-G3 stick) → MQTT with discovery. Read-only.
 
-Dokumentacja: [DOCS.md](DOCS.md) · mapa rejestrów: [../README.md](../README.md) · licencja MIT.
+Dokumentacja: [DOCS.md](DOCS.md) · mapa rejestrów / register map: [PL](../README.pl.md) · [EN](../README.md) · licencja MIT.
