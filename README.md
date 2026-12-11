@@ -35,8 +35,14 @@ Register map of the **Hoymiles HIT-10L-G3** three-phase hybrid inverter (with ba
 The DTS-WL-G3 stick is the only gateway to the inverter. It talks to the Hoymiles cloud (S-Miles) **and** answers Modbus TCP on the local network — both paths see and change the same registers.
 
 ```mermaid
-flowchart LR
+flowchart TB
+    subgraph CLOUD["☁️ Hoymiles cloud"]
+        direction TB
+        SMILES["S-Miles Cloud"]
+        APP["📱 S-Miles app"]
+    end
     subgraph HOME["🏠 Local network"]
+        direction TB
         INV["⚡ HIT-10L-G3 inverter<br/>+ battery"]
         STICK["📡 DTS-WL-G3 stick<br/>Modbus TCP :502"]
         ADDON["🧩 hoymiles2mqtt add-on<br/>(reads every 10 s)"]
@@ -44,21 +50,15 @@ flowchart LR
         MQTT[("📨 MQTT broker<br/>Mosquitto")]
         HA["🏡 Home Assistant<br/>entities · Energy · automations"]
     end
-    subgraph CLOUD["☁️ Hoymiles cloud"]
-        SMILES["S-Miles Cloud"]
-        APP["📱 S-Miles app"]
-    end
 
+    APP <--> SMILES
+    SMILES <-->|"telemetry ↑ / settings ↓"| STICK
     INV <-->|internal bus| STICK
-    STICK <-->|"telemetry ↑ / settings ↓"| SMILES
-    SMILES <--> APP
-    ADDON -->|"FC03 / FC04 read"| STICK
-    STICK -->|registers| ADDON
+    STICK <-->|"FC03 / FC04 read → registers"| ADDON
     ADDON -->|"state JSON + discovery"| MQTT
     MQTT --> HA
     HA -->|"runs / triggers"| TOOL
-    TOOL -->|"FC16 write (EMS mode, SOC, power)"| STICK
-    TOOL -->|"FC03 read-back"| STICK
+    STICK <-->|"FC16 write (EMS mode, SOC, power)<br/>+ FC03 read-back"| TOOL
 ```
 
 ### Every possible direction of communication
