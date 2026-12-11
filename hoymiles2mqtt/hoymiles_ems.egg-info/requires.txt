@@ -1,0 +1,6 @@
+
+[mcp]
+paho-mqtt>=1.6
+
+[mqtt]
+paho-mqtt>=1.6
