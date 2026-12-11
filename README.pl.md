@@ -33,8 +33,14 @@
 Stick DTS-WL-G3 to jedyna brama do falownika. Rozmawia z chmurą Hoymiles (S-Miles) **i** odpowiada na Modbus TCP w sieci lokalnej — obie drogi widzą i zmieniają te same rejestry.
 
 ```mermaid
-flowchart LR
+flowchart TB
+    subgraph CLOUD["☁️ Chmura Hoymiles"]
+        direction TB
+        SMILES["S-Miles Cloud"]
+        APP["📱 Aplikacja S-Miles"]
+    end
     subgraph HOME["🏠 Sieć lokalna"]
+        direction TB
         INV["⚡ Falownik HIT-10L-G3<br/>+ bateria"]
         STICK["📡 Stick DTS-WL-G3<br/>Modbus TCP :502"]
         ADDON["🧩 Dodatek hoymiles2mqtt<br/>(odczyt co 10 s)"]
@@ -42,21 +48,15 @@ flowchart LR
         MQTT[("📨 Broker MQTT<br/>Mosquitto")]
         HA["🏡 Home Assistant<br/>encje · Energia · automatyzacje"]
     end
-    subgraph CLOUD["☁️ Chmura Hoymiles"]
-        SMILES["S-Miles Cloud"]
-        APP["📱 Aplikacja S-Miles"]
-    end
 
+    APP <--> SMILES
+    SMILES <-->|"telemetria ↑ / ustawienia ↓"| STICK
     INV <-->|szyna wewnętrzna| STICK
-    STICK <-->|"telemetria ↑ / ustawienia ↓"| SMILES
-    SMILES <--> APP
-    ADDON -->|"odczyt FC03 / FC04"| STICK
-    STICK -->|rejestry| ADDON
+    STICK <-->|"odczyt FC03 / FC04 → rejestry"| ADDON
     ADDON -->|"JSON stanu + discovery"| MQTT
     MQTT --> HA
     HA -->|"uruchamia"| TOOL
-    TOOL -->|"zapis FC16 (tryb EMS, SOC, moc)"| STICK
-    TOOL -->|"odczyt kontrolny FC03"| STICK
+    STICK <-->|"zapis FC16 (tryb EMS, SOC, moc)<br/>+ odczyt kontrolny FC03"| TOOL
 ```
 
 ### Wszystkie możliwe kierunki komunikacji
