@@ -17,6 +17,9 @@ configuration:
   log_level:
     name: Poziom logów
     description: "debug wypisuje każdy odczyt; na co dzień info."
+  ems:
+    name: Sterowanie baterią (EMS)
+    description: "write: wykonuj komendy z <baza>/ems/set (tryb, SOC, moc) i pokaż je w HA jako encje select/number. read_every: czytaj ustawienia EMS co N cykli (0 = nigdy). rated_power_w: moc znamionowa falownika (100 % rejestrów mocy). min_soc: podłoga dla presetów normal/discharge. charge/discharge_power_w: domyślna moc presetów charge/discharge. allow_any_register: pozwól na surowy zapis poza 306–311 / 4300–4472."
   forecast:
     name: Prognoza PV
     description: Prognoza z Open-Meteo kalibrowana na Twojej produkcji (włącz i wpisz współrzędne).

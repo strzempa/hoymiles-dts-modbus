@@ -17,6 +17,9 @@ configuration:
   log_level:
     name: Log level
     description: "debug prints every read; use info normally."
+  ems:
+    name: Battery control (EMS)
+    description: "write: execute commands from <base>/ems/set (mode, SOC, power) and expose them as HA select/number entities. read_every: read the EMS settings every N cycles (0 = never). rated_power_w: inverter rated power (100 % of the power registers). min_soc: floor for the normal/discharge presets. charge/discharge_power_w: default power of the charge/discharge presets. allow_any_register: allow raw writes outside 306-311 / 4300-4472."
   forecast:
     name: PV forecast
     description: Open-Meteo forecast calibrated on your real production (enable and set the coordinates).

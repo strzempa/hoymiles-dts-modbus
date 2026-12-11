@@ -1,0 +1,201 @@
+# Home Assistant package: the battery "time of use" done by HA, written to the inverter
+# through hoymiles2mqtt (MQTT <base>/ems/set). No cloud, no shell_command, no second Modbus client.
+#
+# EN — how it works
+#   * You set three daily windows in the UI: grid CHARGE (to a target SOC at a power),
+#     HOLD (no discharge — save the battery for later) and SELL (discharge to the grid down to a SOC).
+#   * sensor.hoymiles_ems_target computes, every minute, what the inverter should do now and the
+#     matching command. When the target changes, the automation publishes it once.
+#   * Watchdog: if the inverter reports something else for 10 minutes, the command is sent again;
+#     if that does not help, or a command fails (<base>/ems/result ok=false), you get a notification.
+#   * Outside the windows: self-use (mode 0) with the floor = "minimum SOC".
+#   Put this file in /config/packages/ (homeassistant: packages: !include_dir_named packages),
+#   adjust `notify.notify` and, if you changed them, the topic base "hoymiles" and the device id "hoymiles_hit".
+#
+# PL — jak działa
+#   * W UI ustawiasz trzy okna dzienne: ŁADOWANIE z sieci (do docelowego SOC z mocą), TRZYMANIE
+#     (bez rozładowania — bateria na później) i SPRZEDAŻ (rozładowanie do sieci do SOC).
+#   * sensor.hoymiles_ems_target co minutę liczy, co falownik ma robić teraz, i odpowiednią komendę.
+#     Przy zmianie celu automatyzacja publikuje ją raz.
+#   * Strażnik: jeśli falownik przez 10 min pokazuje co innego, komenda idzie ponownie; jeśli to nie
+#     pomoże albo komenda się nie uda (<base>/ems/result ok=false) — powiadomienie.
+#   * Poza oknami: zużycie własne (tryb 0) z podłogą = „minimalny SOC”.
+#   Plik do /config/packages/; popraw `notify.notify` oraz — jeśli zmieniłeś — temat „hoymiles” i id „hoymiles_hit”.
+
+input_boolean:
+  hoymiles_ems_schedule:
+    name: "Battery schedule by HA / Harmonogram baterii w HA"
+    icon: mdi:calendar-clock
+
+input_datetime:
+  hoymiles_charge_start: { name: "Charge from / Ładowanie od", has_date: false, has_time: true, initial: "13:00" }
+  hoymiles_charge_end: { name: "Charge until / Ładowanie do", has_date: false, has_time: true, initial: "15:00" }
+  hoymiles_hold_start: { name: "Hold from / Trzymanie od", has_date: false, has_time: true, initial: "07:00" }
+  hoymiles_hold_end: { name: "Hold until / Trzymanie do", has_date: false, has_time: true, initial: "13:00" }
+  hoymiles_sell_start: { name: "Sell from / Sprzedaż od", has_date: false, has_time: true, initial: "17:00" }
+  hoymiles_sell_end: { name: "Sell until / Sprzedaż do", has_date: false, has_time: true, initial: "19:00" }
+
+input_number:
+  hoymiles_min_soc:
+    { name: "Minimum SOC / Minimalny SOC", min: 10, max: 100, step: 1, unit_of_measurement: "%", initial: 20 }
+  hoymiles_charge_soc:
+    { name: "Charge target SOC / Docelowy SOC ładowania", min: 10, max: 100, step: 1, unit_of_measurement: "%", initial: 100 }
+  hoymiles_charge_power:
+    { name: "Charge power / Moc ładowania", min: 0, max: 10000, step: 100, unit_of_measurement: "W", initial: 3000 }
+  hoymiles_sell_soc:
+    { name: "Sell down to SOC / Sprzedaż do SOC", min: 10, max: 100, step: 1, unit_of_measurement: "%", initial: 50 }
+  hoymiles_sell_power:
+    { name: "Sell power / Moc sprzedaży", min: 0, max: 10000, step: 100, unit_of_measurement: "W", initial: 5000 }
+
+template:
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+      - trigger: state
+        entity_id:
+          - input_boolean.hoymiles_ems_schedule
+          - input_datetime.hoymiles_charge_start
+          - input_datetime.hoymiles_charge_end
+          - input_datetime.hoymiles_hold_start
+          - input_datetime.hoymiles_hold_end
+          - input_datetime.hoymiles_sell_start
+          - input_datetime.hoymiles_sell_end
+          - input_number.hoymiles_min_soc
+          - input_number.hoymiles_charge_soc
+          - input_number.hoymiles_charge_power
+          - input_number.hoymiles_sell_soc
+          - input_number.hoymiles_sell_power
+    sensor:
+      - name: "Hoymiles EMS target"
+        unique_id: hoymiles_ems_target
+        icon: mdi:battery-clock
+        # state = expected EMS mode (as select.hoymiles_hit_ems_mode shows it)
+        state: >-
+          {% set ns = namespace(w='normal') %}
+          {% set t = now().strftime('%H:%M:%S') %}
+          {% for w in ['charge', 'sell', 'hold'] %}
+            {% set a = states('input_datetime.hoymiles_' ~ w ~ '_start') %}
+            {% set b = states('input_datetime.hoymiles_' ~ w ~ '_end') %}
+            {% if ns.w == 'normal' and a != b and ((a < b and a <= t < b) or (a > b and (t >= a or t < b))) %}
+              {% set ns.w = w %}
+            {% endif %}
+          {% endfor %}
+          {{ {'charge': 'charge', 'sell': 'discharge'}.get(ns.w, 'self_use') }}
+        attributes:
+          window: >-
+            {% set ns = namespace(w='normal') %}
+            {% set t = now().strftime('%H:%M:%S') %}
+            {% for w in ['charge', 'sell', 'hold'] %}
+              {% set a = states('input_datetime.hoymiles_' ~ w ~ '_start') %}
+              {% set b = states('input_datetime.hoymiles_' ~ w ~ '_end') %}
+              {% if ns.w == 'normal' and a != b and ((a < b and a <= t < b) or (a > b and (t >= a or t < b))) %}
+                {% set ns.w = w %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.w }}
+          # hold = self-use with the floor at the SOC from the moment the window started (not lower than min)
+          command: >-
+            {% set ns = namespace(w='normal') %}
+            {% set t = now().strftime('%H:%M:%S') %}
+            {% for w in ['charge', 'sell', 'hold'] %}
+              {% set a = states('input_datetime.hoymiles_' ~ w ~ '_start') %}
+              {% set b = states('input_datetime.hoymiles_' ~ w ~ '_end') %}
+              {% if ns.w == 'normal' and a != b and ((a < b and a <= t < b) or (a > b and (t >= a or t < b))) %}
+                {% set ns.w = w %}
+              {% endif %}
+            {% endfor %}
+            {% set minsoc = states('input_number.hoymiles_min_soc') | int(20) %}
+            {% set soc = states('sensor.hoymiles_hit_battery_soc') | int(minsoc) %}
+            {% if ns.w == 'charge' %}
+              {{ {'preset': 'charge', 'soc': states('input_number.hoymiles_charge_soc') | int(100),
+                  'power_w': states('input_number.hoymiles_charge_power') | int(3000)} | to_json }}
+            {% elif ns.w == 'sell' %}
+              {{ {'preset': 'discharge', 'soc': [minsoc, states('input_number.hoymiles_sell_soc') | int(50)] | max,
+                  'power_w': states('input_number.hoymiles_sell_power') | int(5000)} | to_json }}
+            {% elif ns.w == 'hold' %}
+              {% set keep = this.attributes.get('hold_soc') if this.attributes.get('window') == 'hold' else soc %}
+              {{ {'preset': 'normal', 'soc': [minsoc, keep | int(soc)] | max} | to_json }}
+            {% else %}
+              {{ {'preset': 'normal', 'soc': minsoc} | to_json }}
+            {% endif %}
+          hold_soc: >-
+            {% if this.attributes.get('window') == 'hold' and this.attributes.get('hold_soc') is not none %}
+              {{ this.attributes.get('hold_soc') }}
+            {% else %}
+              {{ states('sensor.hoymiles_hit_battery_soc') | int(0) }}
+            {% endif %}
+
+automation:
+  - id: hoymiles_ems_schedule_send
+    alias: "Hoymiles EMS: send the target / wyślij cel"
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: sensor.hoymiles_ems_target
+        attribute: command
+      - trigger: state
+        entity_id: input_boolean.hoymiles_ems_schedule
+        to: "on"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.hoymiles_ems_schedule
+        state: "on"
+      - condition: template
+        value_template: "{{ state_attr('sensor.hoymiles_ems_target', 'command') not in (none, '') }}"
+    actions:
+      - action: mqtt.publish
+        data:
+          topic: hoymiles/ems/set
+          payload: "{{ state_attr('sensor.hoymiles_ems_target', 'command') | to_json if state_attr('sensor.hoymiles_ems_target', 'command') is mapping else state_attr('sensor.hoymiles_ems_target', 'command') }}"
+          retain: false
+
+  - id: hoymiles_ems_schedule_watchdog
+    alias: "Hoymiles EMS: watchdog / strażnik"
+    mode: single
+    triggers:
+      - trigger: template
+        value_template: >-
+          {{ is_state('input_boolean.hoymiles_ems_schedule', 'on')
+             and states('select.hoymiles_hit_ems_mode') not in ('unknown', 'unavailable')
+             and states('select.hoymiles_hit_ems_mode') != states('sensor.hoymiles_ems_target') }}
+        for: "00:10:00"
+    actions:
+      - action: mqtt.publish
+        data:
+          topic: hoymiles/ems/set
+          payload: "{{ state_attr('sensor.hoymiles_ems_target', 'command') | to_json if state_attr('sensor.hoymiles_ems_target', 'command') is mapping else state_attr('sensor.hoymiles_ems_target', 'command') }}"
+          retain: false
+      - delay: "00:02:00"
+      - if:
+          - condition: template
+            value_template: "{{ states('select.hoymiles_hit_ems_mode') != states('sensor.hoymiles_ems_target') }}"
+        then:
+          - action: notify.notify
+            data:
+              title: "Hoymiles: battery mode differs / tryb baterii inny niż plan"
+              message: >-
+                Inverter / falownik: {{ states('select.hoymiles_hit_ems_mode') }},
+                plan: {{ states('sensor.hoymiles_ems_target') }}
+                ({{ state_attr('sensor.hoymiles_ems_target', 'window') }}).
+
+  - id: hoymiles_ems_command_failed
+    alias: "Hoymiles EMS: command failed / komenda nieudana"
+    mode: single
+    triggers:
+      - trigger: mqtt
+        topic: hoymiles/ems/result
+    conditions:
+      - condition: template
+        # skip the retained (old) result HA receives right after its start
+        value_template: >-
+          {{ trigger.payload_json is defined and trigger.payload_json.ok is false
+             and as_timestamp(trigger.payload_json.timestamp, 0) > now().timestamp() - 300 }}
+    actions:
+      - action: notify.notify
+        data:
+          title: "Hoymiles: EMS command failed / komenda EMS nieudana"
+          message: "{{ trigger.payload_json.request }} → {{ trigger.payload_json.error | default('?') }}"

@@ -50,7 +50,7 @@ The program in [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMo
 
 ## Safety
 
-- The add-on **only reads**. Writing the EMS settings (mode, target SOC, charge/discharge power) works through the stick (verified 12.2026, section 6 of the README) — use [`tools/hoymiles_ems.py`](tools/hoymiles_ems.py): back up first, stay within your own limits (minimum SOC, max. grid charge power, fuse rating), and don't write every few seconds — the settings may be stored in flash.
+- Writing the EMS settings (mode, target SOC, charge/discharge power) works through the stick (verified 12.2026, section 6 of the README). With the add-on running, send commands over MQTT (`hoymiles/ems/set`, README "Battery control over MQTT") — the stick serves one client; without it use [`hoymiles-ems`](hoymiles2mqtt/hoymiles_ems.py): back up first, stay within your own limits (minimum SOC, max. grid charge power, fuse rating), and don't write every few seconds — the settings may be stored in flash.
 - Port 502 has no authentication at all — **never expose it to the internet**. Remote access only via VPN (e.g. Tailscale / WireGuard). Anyone on your LAN can change the battery mode.
 - Keep S-Miles as a fallback: if the stick or your controller fails, you can still switch modes from the app.
 

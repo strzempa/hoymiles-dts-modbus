@@ -13,7 +13,12 @@ pliku. Ten skrypt tylko:
   3. integruje moc do energii (kWh, `total_increasing`) i trzyma liczniki w
      pliku, żeby przeżyły restart -- to jest to, czego potrzebuje Energy Dashboard,
   4. raz po połączeniu z brokerem (i po każdym "online" od HA) publikuje
-     konfiguracje discovery na `homeassistant/sensor/<device_id>/<sensor>/config`.
+     konfiguracje discovery na `homeassistant/sensor/<device_id>/<sensor>/config`,
+  5. (od 1.2.0) co minutę czyta ustawienia EMS (tryb baterii, progi SOC, moce) na
+     `<base>/ems/state` i -- gdy zapis jest włączony -- wykonuje komendy z
+     `<base>/ems/set` (wynik na `<base>/ems/result`). Dzięki temu dodatek jest
+     JEDYNYM klientem sticka: HA, evcc, Node-RED czy skrypt sterują baterią przez
+     MQTT, bez własnego połączenia Modbus. Logika zapisu: `hoymiles_ems.py`.
 
 Uwaga architektoniczna: stick DTS-WL-G3 obsługuje **jednego** klienta Modbus.
 Drugi odpytujący proces (np. stary hoymiles_logger.py na Macu) sprawia, że oba
@@ -27,6 +32,7 @@ import argparse
 import json
 import logging
 import os
+import queue
 import signal
 import socket
 import sys
@@ -40,8 +46,9 @@ from hoymiles_hit import (  # noqa: E402
 )
 from hoymiles_forecast_ha import ForecastWorker, HourlyHistory  # noqa: E402
 from tariff_g13 import TariffG13, ZONE_EVENING, ZONE_MORNING, ZONE_OFFPEAK  # noqa: E402
+import hoymiles_ems as ems  # noqa: E402
 
-VERSION = "1.1.3"
+VERSION = "1.2.0"
 
 try:
     import paho.mqtt.client as mqtt
@@ -107,6 +114,25 @@ def parse_args(argv=None):
     ap.add_argument("--price-evening", type=float, default=env("PRICE_EVENING_PEAK", None, float))
     ap.add_argument("--price-offpeak", type=float, default=env("PRICE_OFFPEAK", None, float))
     ap.add_argument("--vat", type=float, default=env("VAT_PCT", 23.0, float))
+    # sterowanie baterią (EMS) przez MQTT
+    truthy = ("1", "true", "yes", "on")
+    ap.add_argument("--ems-write", dest="ems_write", action="store_true",
+                    default=str(env("EMS_WRITE", "true")).lower() in truthy,
+                    help="wykonuj komendy z <base>/ems/set (zapis do falownika)")
+    ap.add_argument("--no-ems-write", dest="ems_write", action="store_false")
+    ap.add_argument("--ems-every", type=int, default=env("EMS_EVERY", 6, int),
+                    help="co który cykl czytać ustawienia EMS (0 = nie czytać)")
+    ap.add_argument("--rated-w", type=int, default=env("RATED_POWER_W", 10000, int),
+                    help="moc znamionowa falownika = 100 %% w rejestrach mocy (x0,1 %%)")
+    ap.add_argument("--min-soc", type=int, default=env("EMS_MIN_SOC", 20, int),
+                    help="podłoga SOC dla presetów normal / discharge")
+    ap.add_argument("--charge-power-w", type=int, default=env("EMS_CHARGE_POWER_W", 3000, int),
+                    help="domyślna moc presetu charge")
+    ap.add_argument("--discharge-power-w", type=int, default=env("EMS_DISCHARGE_POWER_W", 5000, int),
+                    help="domyślna moc presetu discharge")
+    ap.add_argument("--ems-allow-any", dest="ems_allow_any", action="store_true",
+                    default=str(env("EMS_ALLOW_ANY", "false")).lower() in truthy,
+                    help="pozwól pisać rejestry spoza obszaru EMS (306-311, 4300-4472)")
     ap.add_argument("--once", action="store_true",
                     help="jeden odczyt, wypisz JSON stanu i zakończ (bez MQTT)")
     return ap.parse_args(argv)
@@ -361,6 +387,10 @@ class Bridge:
         self.avail_topic = f"{args.base_topic}/availability"
         self.live_topic = f"{args.base_topic}/live"
         self.forecast_topic = f"{args.base_topic}/forecast"
+        self.ems_set_topic = f"{args.base_topic}/ems/set"
+        self.ems_state_topic = f"{args.base_topic}/ems/state"
+        self.ems_result_topic = f"{args.base_topic}/ems/result"
+        self.commands = queue.Queue()
         self.ha_status_topic = f"{args.discovery_prefix}/status"
         self.device_info = {
             "identifiers": [args.device_id],
@@ -395,6 +425,8 @@ class Bridge:
             return
         log.info("połączono z brokerem %s:%d", self.a.mqtt_host, self.a.mqtt_port)
         client.subscribe(self.ha_status_topic)
+        if self.a.ems_write:
+            client.subscribe(self.ems_set_topic, qos=1)
         self.publish_discovery()
         client.publish(self.avail_topic, "online", qos=1, retain=True)
         self.connected.set()
@@ -404,6 +436,13 @@ class Bridge:
         log.warning("rozłączono z brokerem -- paho będzie ponawiać w tle")
 
     def _on_message(self, client, userdata, msg):
+        if msg.topic == self.ems_set_topic:
+            # Komendę wykona pętla główna między odczytami -- tylko ona rozmawia ze stickiem.
+            if msg.retain:
+                log.warning("pomijam ZACHOWANĄ (retained) komendę EMS -- publikuj bez retain")
+                return
+            self.commands.put(msg.payload)
+            return
         # HA po restarcie wysyła "online" na homeassistant/status -- wtedy trzeba
         # ponownie wysłać discovery, bo HA mógł stracić encje (retain je chroni,
         # ale jest to tanie i usuwa jedną klasę problemów "encje zniknęły").
@@ -488,7 +527,73 @@ class Bridge:
         self.client.publish(
             f"{self.a.discovery_prefix}/binary_sensor/{self.a.device_id}/grid_connected/config",
             json.dumps(cfg, ensure_ascii=False), qos=1, retain=True)
+        n += self.publish_ems_discovery()
         log.info("opublikowano discovery dla %d encji", n + 1)
+
+    def publish_ems_discovery(self):
+        """Tryb EMS (select) i progi/moce (number) -- HA steruje baterią przez <base>/ems/set."""
+        common = {"state_topic": self.ems_state_topic, "availability_topic": self.avail_topic,
+                  "device": self.device_info, "origin": {"name": "hoymiles2mqtt", "sw_version": VERSION}}
+        n = 0
+        uid = self.a.device_id
+        if self.a.ems_write:
+            cfg = dict(common, name="Tryb EMS", unique_id=f"{uid}_ems_mode", object_id=f"{uid}_ems_mode",
+                       icon="mdi:battery-sync", options=list(ems.MODES.values()),
+                       value_template="{{ value_json.mode }}", command_topic=self.ems_set_topic,
+                       command_template='{"mode": "{{ value }}"}')
+            self.client.publish(f"{self.a.discovery_prefix}/select/{uid}/ems_mode/config",
+                                json.dumps(cfg, ensure_ascii=False), qos=1, retain=True)
+            self.client.publish(f"{self.a.discovery_prefix}/sensor/{uid}/ems_mode/config", "", qos=1, retain=True)
+        else:
+            cfg = dict(common, name="Tryb EMS", unique_id=f"{uid}_ems_mode_ro", object_id=f"{uid}_ems_mode",
+                       icon="mdi:battery-sync", value_template="{{ value_json.mode }}")
+            self.client.publish(f"{self.a.discovery_prefix}/sensor/{uid}/ems_mode/config",
+                                json.dumps(cfg, ensure_ascii=False), qos=1, retain=True)
+            self.client.publish(f"{self.a.discovery_prefix}/select/{uid}/ems_mode/config", "", qos=1, retain=True)
+        n += 1
+        rated = self.a.rated_w
+        numbers = [
+            ("self_use_min_soc", "Zużycie własne: min. SOC", "%", 0, 100, 1, "mdi:battery-lock"),
+            ("backup_soc", "Tryb awaryjny: rezerwa SOC", "%", 0, 100, 1, "mdi:battery-heart"),
+            ("charge_soc", "Ładowanie z sieci: docelowy SOC", "%", 0, 100, 1, "mdi:battery-charging-high"),
+            ("charge_power_w", "Ładowanie z sieci: moc", "W", 0, rated, 100, "mdi:transmission-tower-import"),
+            ("discharge_soc", "Rozładowanie do sieci: SOC końcowy", "%", 0, 100, 1, "mdi:battery-arrow-down"),
+            ("discharge_power_w", "Rozładowanie do sieci: moc", "W", 0, rated, 100, "mdi:transmission-tower-export"),
+        ]
+        for key, name, unit, lo, hi, step, icon in numbers:
+            topic_ro = f"{self.a.discovery_prefix}/sensor/{uid}/ems_{key}/config"
+            topic_rw = f"{self.a.discovery_prefix}/number/{uid}/ems_{key}/config"
+            base = dict(common, name=name, unique_id=f"{uid}_ems_{key}", object_id=f"{uid}_ems_{key}",
+                        icon=icon, unit_of_measurement=unit, entity_category="config",
+                        value_template="{{ value_json.%s }}" % key)
+            if unit == "W":
+                base["device_class"] = "power"
+            if self.a.ems_write:
+                cfg = dict(base, min=lo, max=hi, step=step, mode="box", command_topic=self.ems_set_topic,
+                           command_template='{"%s": {{ value | int }}}' % key)
+                self.client.publish(topic_rw, json.dumps(cfg, ensure_ascii=False), qos=1, retain=True)
+                self.client.publish(topic_ro, "", qos=1, retain=True)
+            else:
+                base.pop("entity_category")
+                base["entity_category"] = "diagnostic"
+                self.client.publish(topic_ro, json.dumps(base, ensure_ascii=False), qos=1, retain=True)
+                self.client.publish(topic_rw, "", qos=1, retain=True)
+            n += 1
+        # wynik ostatniej komendy
+        cfg = dict(common, name="Ostatnia komenda EMS", unique_id=f"{uid}_ems_result",
+                   object_id=f"{uid}_ems_result", state_topic=self.ems_result_topic, icon="mdi:console",
+                   entity_category="diagnostic",
+                   value_template="{{ 'OK' if value_json.ok else ('błąd: ' ~ (value_json.error | default('niezgodny odczyt')))[:250] }}",
+                   json_attributes_topic=self.ems_result_topic)
+        self.client.publish(f"{self.a.discovery_prefix}/sensor/{uid}/ems_result/config",
+                            json.dumps(cfg, ensure_ascii=False), qos=1, retain=True)
+        return n + 1
+
+    def publish_ems_state(self, state):
+        self.client.publish(self.ems_state_topic, json.dumps(state, ensure_ascii=False), qos=1, retain=True)
+
+    def publish_ems_result(self, result):
+        self.client.publish(self.ems_result_topic, json.dumps(result, ensure_ascii=False), qos=1, retain=True)
 
     def publish_state(self, flat, live):
         self.client.publish(self.state_topic, json.dumps(flat, ensure_ascii=False), qos=0, retain=False)
@@ -579,11 +684,48 @@ def run(args):
         log.info("prognoza włączona dla %.4f, %.4f", args.lat, args.lon)
 
     mb = None
+    stick = None          # klient zapisu EMS (ten sam stick, te same połączenia na zmianę z odczytem)
     sunspec_cache = {}
     sunspec = None
     errors = 0
     cycle = 0
     available = None  # None = jeszcze nic nie wysłano
+    last_soc = [None]
+
+    def ems_refresh():
+        regs = ems.read_all(stick, pause=0.3)
+        state = ems.describe(regs, args.rated_w, args.min_soc)
+        state["write_enabled"] = bool(args.ems_write)
+        state["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        bridge.publish_ems_state(state)
+        return state
+
+    def ems_command(payload):
+        res = {"request": payload.decode("utf-8", "replace") if isinstance(payload, bytes) else str(payload),
+               "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        try:
+            cmd = ems.parse_command(payload)
+            if str(cmd.get("preset", "")).lower() in ("hold", "2") and cmd.get("soc") is None:
+                cmd["soc"] = last_soc[0]
+            changes = ems.build_changes(cmd, None, args.rated_w, args.min_soc,
+                                        args.charge_power_w, args.discharge_power_w)
+            log.info("EMS: komenda %s -> %s", res["request"], changes)
+            r = ems.apply(stick, changes, allow_any=args.ems_allow_any)
+            res.update(ok=r["ok"], written=r["written"], mismatch=r["mismatch"])
+            if not r["ok"]:
+                res["error"] = "odczyt kontrolny niezgodny / read-back mismatch: %s" % r["mismatch"]
+                log.error("EMS: %s", res["error"])
+        except (ValueError, TypeError, KeyError) as exc:
+            res.update(ok=False, error=f"zła komenda / bad command: {exc}")
+            log.error("EMS: %s", res["error"])
+        except ems.ModbusError as exc:
+            res.update(ok=False, error=f"Modbus: {exc}")
+            log.error("EMS: zapis nieudany: %s", exc)
+        try:
+            res["state"] = ems_refresh()
+        except ems.ModbusError as exc:
+            log.warning("EMS: odczyt po komendzie nieudany: %s", exc)
+        bridge.publish_ems_result(res)
 
     while not bridge.stop.is_set():
         started = time.monotonic()
@@ -593,6 +735,7 @@ def run(args):
                 if host is None:
                     break
                 mb = ModbusTCP(host, args.port, args.unit, timeout=5.0)
+                stick = ems.Stick(host, args.port, args.unit)
                 sunspec_cache = {}
 
             if cycle % max(args.sunspec_every, 1) == 0 or "chain" not in sunspec_cache:
@@ -626,6 +769,12 @@ def run(args):
                 bridge.publish_availability(True)
                 available = True
             bridge.publish_state(flat, live)
+            last_soc[0] = flat.get("battery_soc")
+            if args.ems_every > 0 and (cycle - 1) % args.ems_every == 0:
+                try:
+                    ems_refresh()
+                except ems.ModbusError as exc:
+                    log.warning("EMS: odczyt ustawień nieudany: %s", exc)
             log.debug("PV %s W  dom %s W  sieć %s W  bateria %s W  SOC %s%%",
                       flat["pv_power"], flat["load_power"], flat["grid_power"],
                       flat["battery_power"], flat["battery_soc"])
@@ -640,14 +789,32 @@ def run(args):
                 # Najczęściej: nowy adres z DHCP albo stick po restarcie.
                 log.warning("zbyt wiele błędów -- szukam falownika od nowa")
                 mb = None
+                stick = None
                 errors = 0
                 meter.prev = None
         except Exception as exc:  # noqa: BLE001 -- pętla ma przeżyć wszystko
             errors += 1
             log.exception("nieoczekiwany błąd w pętli: %s", exc)
 
-        elapsed = time.monotonic() - started
-        bridge.stop.wait(max(args.interval - elapsed, 1.0))
+        # Czekanie do następnego odczytu = okno na komendy EMS: stick jest wolny,
+        # bo tylko ta pętla z nim rozmawia.
+        deadline = max(started + args.interval, time.monotonic() + 1.0)
+        while not bridge.stop.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                payload = bridge.commands.get(timeout=min(remaining, 1.0))
+            except queue.Empty:
+                continue
+            if stick is None:
+                bridge.publish_ems_result({"ok": False, "error": "falownik jeszcze nie znaleziony / inverter not found yet",
+                                           "request": payload.decode("utf-8", "replace")})
+                continue
+            try:
+                ems_command(payload)
+            except Exception as exc:  # noqa: BLE001 -- pętla ma przeżyć wszystko
+                log.exception("EMS: nieoczekiwany błąd komendy: %s", exc)
 
     bridge.close()
     meter.save()

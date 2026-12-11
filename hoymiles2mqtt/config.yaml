@@ -1,8 +1,8 @@
 name: Hoymiles HIT to MQTT
-version: "1.1.6"
+version: "1.2.0"
 slug: hoymiles2mqtt
 url: https://github.com/strzempa/hoymiles-dts-modbus
-description: Hoymiles HIT inverter (e.g. HIT-10L-G3) over Modbus TCP (DTS-WL-G3 stick) to MQTT with Home Assistant discovery; PV forecast and G13 zones. / Odczyt falownika Hoymiles HIT przez Modbus TCP (stick DTS-WL-G3) do MQTT z auto-discovery; prognoza PV i strefy G13.
+description: Hoymiles HIT inverter (e.g. HIT-10L-G3) over Modbus TCP (DTS-WL-G3 stick) to MQTT with Home Assistant discovery and local battery control (EMS mode, SOC, power) over MQTT; PV forecast and G13 zones. / Falownik Hoymiles HIT przez Modbus TCP (stick DTS-WL-G3) do MQTT z auto-discovery i lokalnym sterowaniem baterią (tryb EMS, SOC, moc) przez MQTT; prognoza PV i strefy G13.
 arch:
   - aarch64
   - amd64
@@ -22,6 +22,14 @@ options:
   device_name: Falownik Hoymiles HIT
   base_topic: hoymiles
   log_level: info
+  ems:
+    write: true
+    read_every: 6
+    rated_power_w: 10000
+    min_soc: 20
+    charge_power_w: 3000
+    discharge_power_w: 5000
+    allow_any_register: false
   forecast:
     enabled: false
     lat: 52.2297
@@ -46,6 +54,14 @@ schema:
   device_name: str
   base_topic: str
   log_level: list(debug|info|warning|error)
+  ems:
+    write: bool
+    read_every: int(0,360)
+    rated_power_w: int(1000,50000)
+    min_soc: int(0,100)
+    charge_power_w: int(0,50000)
+    discharge_power_w: int(0,50000)
+    allow_any_register: bool
   forecast:
     enabled: bool
     lat: float(-90,90)

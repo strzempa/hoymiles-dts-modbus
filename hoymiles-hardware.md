@@ -50,7 +50,7 @@ Program w [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor
 
 ## Bezpieczeństwo
 
-- Dodatek **tylko czyta**. Zapis ustawień EMS (tryb, docelowy SOC, moc ładowania/rozładowania) przez stick działa (sprawdzone 12.2026, sekcja 6 README) — użyj [`tools/hoymiles_ems.py`](tools/hoymiles_ems.py): najpierw kopia, trzymaj się własnych granic (minimalny SOC, maks. moc ładowania z sieci, zabezpieczenie przyłącza) i nie zapisuj co kilka sekund — ustawienia mogą trafiać do pamięci flash.
+- Zapis ustawień EMS (tryb, docelowy SOC, moc ładowania/rozładowania) przez stick działa (sprawdzone 12.2026, sekcja 6 README). Gdy działa dodatek, wysyłaj komendy przez MQTT (`hoymiles/ems/set`, README „Sterowanie baterią przez MQTT”) — stick obsługuje jednego klienta; bez dodatku użyj [`hoymiles-ems`](hoymiles2mqtt/hoymiles_ems.py): najpierw kopia, trzymaj się własnych granic (minimalny SOC, maks. moc ładowania z sieci, zabezpieczenie przyłącza) i nie zapisuj co kilka sekund — ustawienia mogą trafiać do pamięci flash.
 - Port 502 nie ma żadnej autoryzacji — **nie wystawiaj go do internetu**. Dostęp zdalny tylko przez VPN (np. Tailscale / WireGuard). Każdy w Twojej sieci LAN może zmienić tryb baterii.
 - Zostaw S-Miles jako zapas: gdy padnie stick albo Twój sterownik, tryb da się przełączyć z aplikacji.
 
