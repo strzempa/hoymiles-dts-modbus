@@ -1,3 +1,5 @@
+🇬🇧 [English](hoymiles-hardware.en.md) | 🇵🇱 **Polski**
+
 # Hoymiles HIT + stick DTS-WL-G3 — część sprzętowa i sieciowa
 
 Jak dostać się lokalnie do falownika **Hoymiles HIT-10L-G3** (hybryda 3-fazowa z baterią) bez chmury Hoymiles. Nic nie trzeba lutować ani dokładać — wystarczy stick, który i tak jest w zestawie, i sieć domowa.
@@ -7,24 +9,25 @@ Jak dostać się lokalnie do falownika **Hoymiles HIT-10L-G3** (hybryda 3-fazowa
 - Falownik Hoymiles HIT (tu: HIT-10L-G3, firmware 10502).
 - Stick **DTS-WL-G3** (komunikacja Hoymiles) podłączony do sieci domowej — **kablem LAN** (zalecane; Wi-Fi też działa, ale jest mniej stabilne).
 - Komputer albo Home Assistant w tej samej sieci (ta sama podsieć albo routing do sticka).
-- Aplikacja **S-Miles** — tylko do porównania wartości i do konfiguracji falownika; lokalny odczyt jej nie potrzebuje.
+- Aplikacja **S-Miles** — tylko do porównania wartości i jako zapas do konfiguracji; lokalny dostęp jej nie potrzebuje.
 
 ## Co wystawia stick
 
 - **Jedyny otwarty port TCP: 502 (Modbus TCP).** Nie ma lokalnego API HTTP ani MQTT.
 - Unit id **1**.
-- Dwie przestrzenie rejestrów: **SunSpec** (FC 0x03 od 40000) i **blok producenta** (FC 0x04 od 0x0000) — mapa w [`README.pl.md`](README.pl.md).
+- Dwie przestrzenie rejestrów: **SunSpec** (FC 0x03 od 40000) i **blok producenta** (FC 0x04 od 0x0000), do tego **rejestry holding z ustawieniami EMS** (FC 0x03, 306–311 i 4300–4306) — mapa w [`README.pl.md`](README.pl.md).
 - Stick dalej wysyła dane do chmury Hoymiles; lokalny odczyt tego nie zmienia.
 
 ## Zachowanie sticka (ważne dla programisty)
 
 | Cecha | Co z tym zrobić |
 |---|---|
-| **Jeden klient Modbus naraz** | Uruchamiaj jeden program czytający. Dwa naraz = ucięte odpowiedzi i zerwane połączenia u obu. |
+| **Jeden klient Modbus naraz** | Uruchamiaj jeden program czytający. Dwa naraz = ucięte odpowiedzi i zerwane połączenia u obu. Jeśli musisz — sprawdzaj id transakcji i ponawiaj. |
 | **Zamyka gniazdo po każdej transakcji** | Każde zapytanie: nowe połączenie TCP → zapytanie → odpowiedź → zamknięcie. |
 | **Milknie przy złym zakresie** (zamiast wyjątku Modbus) | Timeout ~5 s na transakcję; nie pytaj o zakresy spoza mapy. |
 | **Maks. ~100 rejestrów na zapytanie** | Dziel odczyt na kawałki ≤ 100 (blok 0x0000–0x00C1 = 2 zapytania). |
 | ~0,5 s na transakcję | Odczyt co 10 s jest bezpieczny; SunSpec model 1 / 702 czytaj raz, limit mocy co minutę. |
+| **FC06 (zapis jednego rejestru) jest wykonywany, ale stick zamyka połączenie bez odpowiedzi** | Zapisuj przez **FC16** (write multiple, 1 rejestr) — dostaje potwierdzenie. Zawsze odczyt kontrolny. |
 | Zerwanie połączenia wygląda różnie (macOS: czyste FIN, Linux: ECONNRESET) | Obsłuż oba jako „utracona próbka”, nie jako awarię programu. |
 
 ## Jak znaleźć falownik w sieci
@@ -47,9 +50,9 @@ Program w [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor
 
 ## Bezpieczeństwo
 
-- Projekt **tylko czyta**. Nie wiadomo, czy stick przyjmuje zapis (SunSpec 704 ma limit mocy) — nie testuj zapisu na działającej instalacji.
-- Port 502 nie ma żadnej autoryzacji — **nie wystawiaj go do internetu**. Dostęp zdalny tylko przez VPN (np. Tailscale / WireGuard).
-- Zmiany trybu pracy i parametrów baterii (tryb AI, Max. Charging Power, Min. SOC) robi się w S-Miles albo przez serwis Hoymiles, nie lokalnie.
+- Dodatek **tylko czyta**. Zapis ustawień EMS (tryb, docelowy SOC, moc ładowania/rozładowania) przez stick działa (sprawdzone 12.2026, sekcja 6 README) — użyj [`tools/hoymiles_ems.py`](tools/hoymiles_ems.py): najpierw kopia, trzymaj się własnych granic (minimalny SOC, maks. moc ładowania z sieci, zabezpieczenie przyłącza) i nie zapisuj co kilka sekund — ustawienia mogą trafiać do pamięci flash.
+- Port 502 nie ma żadnej autoryzacji — **nie wystawiaj go do internetu**. Dostęp zdalny tylko przez VPN (np. Tailscale / WireGuard). Każdy w Twojej sieci LAN może zmienić tryb baterii.
+- Zostaw S-Miles jako zapas: gdy padnie stick albo Twój sterownik, tryb da się przełączyć z aplikacji.
 
 ## Co dalej (software)
 

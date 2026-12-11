@@ -13,6 +13,12 @@ make a backup first, stay within your own limits, write rarely (it may go to fla
 
 Register map: see section 6 of the README. Writes use FC16 (the stick executes FC06 too, but drops
 the connection without a reply).
+
+PL: Odczyt i ZAPIS ustawień EMS (baterii) falownika Hoymiles HIT-G3 lokalnie przez Modbus TCP i stick
+DTS-WL-G3 — bez chmury S-Miles. Polecenia jak wyżej: read (odczyt), backup PLIK (kopia), write REJ=WART
+(zapis, tryb 4300 zawsze na końcu, potem odczyt kontrolny), restore PLIK (przywrócenie). Zapis zmienia
+pracę baterii: najpierw kopia, trzymaj się własnych granic, zapisuj rzadko (może trafiać do flash).
+Mapa rejestrów: sekcja 6 README.pl.md.
 """
 import argparse
 import json

@@ -1,0 +1,28 @@
+configuration:
+  host:
+    name: Stick address
+    description: IP of the DTS-WL-G3 stick, or "auto" to find it by serial number / MAC (ARP, then subnet scan).
+  serial:
+    name: Inverter serial number
+    description: Confirms that the host found is your inverter. Empty = the first SunSpec inverter found.
+  interval:
+    name: Read interval (s)
+    description: How often to read the inverter. 10 s is a good compromise.
+  device_name:
+    name: Device name
+    description: Name of the device in Home Assistant.
+  base_topic:
+    name: MQTT base topic
+    description: State goes to <base>/state, availability to <base>/availability.
+  log_level:
+    name: Log level
+    description: "debug prints every read; use info normally."
+  forecast:
+    name: PV forecast
+    description: Open-Meteo forecast calibrated on your real production (enable and set the coordinates).
+  tariff_g13:
+    name: G13 tariff rates
+    description: Net PLN/kWh rates from your bill (energy + variable distribution + fees); VAT is added by the add-on.
+  mqtt_override:
+    name: External MQTT broker
+    description: Leave disabled — the Supervisor provides the Mosquitto credentials. Enable only for a broker outside HA.

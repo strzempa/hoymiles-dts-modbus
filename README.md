@@ -15,7 +15,7 @@ Register map of the **Hoymiles HIT-10L-G3** three-phase hybrid inverter (with ba
 > - **grid measurement** (import / export at the connection point) — I found no grid exchange register in the block,
 > - battery / heatsink / BMS **temperatures** (candidates 0x0024, 0x0067–0x0069, 0x0071–0x0073),
 > - the meaning of **0x0060, 0x00A2, 0x00A4, 0x0079–0x007B, 0x00E8–0x00F0** and status words **0x0005, 0x0019, 0x0025, 0x00F2–0x00F4**,
-> - the remaining **holding registers** (section 6): the code S-Miles writes to 4300 for Time-of-Use, and how 4301 / 4302 behave,
+> - the remaining **holding registers** (section 6): where the Time-of-Use reserved SOC is stored, and the dry-contact registers,
 > - official or unofficial Hoymiles **Modbus documentation** for HIT / HYS / HAS and the DTS-WL-G3 / DTS-Ultra sticks.
 >
 > **How to reach me:** open an [Issue](../../issues) or contact me via my GitHub profile [@strzempa](https://github.com/strzempa). S-Miles screenshots with the exact time, register numbers and values are welcome, even "I think".
@@ -23,10 +23,135 @@ Register map of the **Hoymiles HIT-10L-G3** three-phase hybrid inverter (with ba
 **Documents:**
 
 - [`README.md`](README.md) — register map (this file; Polish: [`README.pl.md`](README.pl.md)),
-- [`hoymiles-hardware.md`](hoymiles-hardware.md) — DTS-WL-G3 stick, network, finding the inverter and talking to it (Polish),
-- [`home-assistant.md`](home-assistant.md) — getting the inverter into Home Assistant (MQTT, Energy dashboard, cards) (Polish),
+- [`hoymiles-hardware.en.md`](hoymiles-hardware.en.md) — DTS-WL-G3 stick, network, finding the inverter and talking to it,
+- [`home-assistant.en.md`](home-assistant.en.md) — getting the inverter into Home Assistant (MQTT, Energy dashboard, cards),
 - [`hoymiles2mqtt/`](hoymiles2mqtt) — **Home Assistant add-on** (installation below, read-only),
 - [`tools/hoymiles_ems.py`](tools/hoymiles_ems.py) — read and **write** the EMS settings (mode, SOC limits, power) locally, without S-Miles (section 6).
+
+## How it works — diagrams
+
+### What talks to what
+
+The DTS-WL-G3 stick is the only gateway to the inverter. It talks to the Hoymiles cloud (S-Miles) **and** answers Modbus TCP on the local network — both paths see and change the same registers.
+
+```mermaid
+flowchart LR
+    subgraph HOME["🏠 Local network"]
+        INV["⚡ HIT-10L-G3 inverter<br/>+ battery"]
+        STICK["📡 DTS-WL-G3 stick<br/>Modbus TCP :502"]
+        ADDON["🧩 hoymiles2mqtt add-on<br/>(reads every 10 s)"]
+        TOOL["🛠️ tools/hoymiles_ems.py<br/>or your HA automation"]
+        MQTT[("📨 MQTT broker<br/>Mosquitto")]
+        HA["🏡 Home Assistant<br/>entities · Energy · automations"]
+    end
+    subgraph CLOUD["☁️ Hoymiles cloud"]
+        SMILES["S-Miles Cloud"]
+        APP["📱 S-Miles app"]
+    end
+
+    INV <-->|internal bus| STICK
+    STICK <-->|"telemetry ↑ / settings ↓"| SMILES
+    SMILES <--> APP
+    ADDON -->|"FC03 / FC04 read"| STICK
+    STICK -->|registers| ADDON
+    ADDON -->|"state JSON + discovery"| MQTT
+    MQTT --> HA
+    HA -->|"runs / triggers"| TOOL
+    TOOL -->|"FC16 write (EMS mode, SOC, power)"| STICK
+    TOOL -->|"FC03 read-back"| STICK
+```
+
+### Every possible direction of communication
+
+| From → to | Path | What travels | Status |
+|---|---|---|---|
+| Inverter → Home Assistant | stick → Modbus TCP (FC03 SunSpec, FC04 vendor block) → add-on → MQTT | PV, AC, phases, house load, battery, SOC, temperatures (EMS settings: `tools/hoymiles_ems.py read`) | ✅ every 10 s |
+| Home Assistant → inverter | your automation / `tools/hoymiles_ems.py` → Modbus TCP FC16 → stick | EMS mode (self-use / grid charge / grid discharge), target SOC, charge/discharge power | ✅ verified 12.2026 |
+| S-Miles app → inverter | app → cloud → stick | mode, Time-of-Use windows, battery parameters | ✅ (vendor path) |
+| S-Miles change → Home Assistant | cloud writes the registers → visible locally (e.g. 4300 = 7 for TOU) | the current mode set in the app | ✅ |
+| Home Assistant change → S-Miles app | local write → inverter → stick telemetry → cloud | the app shows "forced charging / discharging" | ✅ |
+| Inverter → cloud | stick → cloud (unchanged by local access) | telemetry for the S-Miles app | ✅ |
+
+### Reading (every 10 s)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as hoymiles2mqtt
+    participant S as DTS stick :502
+    participant I as Inverter
+    participant M as MQTT / Home Assistant
+    loop every 10 s
+        A->>S: connect + FC04 0x0000 ×100
+        S->>I: internal read
+        I-->>S: values
+        S-->>A: 200 bytes, then the stick closes the socket
+        A->>S: new connection + FC04 0x0064 ×94
+        S-->>A: 188 bytes, socket closed
+        Note over A: check transaction id, function code and length<br/>drop the sample on any mismatch
+        A->>M: hoymiles/state (flat JSON) → entities
+    end
+    Note over A,S: EMS settings (FC03 306–311, 4300–4306): read them with tools/hoymiles_ems.py read
+```
+
+### Writing (change the battery mode locally)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant H as HA automation / hoymiles_ems.py
+    participant S as DTS stick :502
+    participant I as Inverter + battery
+    participant C as S-Miles cloud / app
+    H->>S: FC03 read 306–311, 4300–4306 (backup / "before")
+    H->>S: FC16 4303 = target SOC
+    H->>S: FC16 4304 = charge power (300 = 3 kW)
+    H->>S: FC16 4300 = 4 (grid charge) — mode always last
+    S->>I: new settings
+    I-->>I: charges from the grid within seconds
+    H->>S: FC03 read-back — confirm the values
+    I-->>S: status
+    S-->>C: telemetry
+    C-->>C: app shows "forced charging"
+    Note over I: stops by itself once SOC > 4303
+    H->>S: FC16 4300 = 0 (back to self-use)
+```
+
+### EMS modes you can set (register 4300)
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    SelfUse: 0 · Self-use<br/>battery follows the house<br/>never below 4301
+    GridCharge: 4 · Grid charge<br/>to 4303 at power 4304
+    GridDischarge: 5 · Grid discharge<br/>to 4305 at power 4306
+    TOU: 7 · Time-of-Use<br/>windows set in S-Miles
+    [*] --> SelfUse
+    SelfUse --> GridCharge: cheap tariff / low price
+    GridCharge --> SelfUse: target reached / window over
+    SelfUse --> GridDischarge: expensive hour / high price
+    GridDischarge --> SelfUse: stop SOC / window over
+    SelfUse --> TOU: set from the S-Miles app
+    TOU --> SelfUse: local write 4300 = 0
+```
+
+### What you can build with it
+
+```mermaid
+flowchart TB
+    R["Local read<br/>(add-on)"] --> E["Energy dashboard<br/>PV · grid · battery · house"]
+    R --> F["PV forecast<br/>(Open-Meteo, calibrated)"]
+    R --> T["Tariff cost<br/>(e.g. G13 zones, RCE price)"]
+    R --> P["Power flow cards<br/>live view"]
+    W["Local write<br/>(FC16)"] --> C1["Charge from the grid<br/>in the cheap zone"]
+    W --> C2["Sell from the battery<br/>in expensive hours"]
+    W --> C3["Hold energy for the evening<br/>(raise 4301)"]
+    W --> C4["Limit charge power<br/>when a phase is overloaded"]
+    R --> O["Your optimiser<br/>(prices + forecast + SOC)"]
+    O --> W
+```
+
+---
 
 ## Installing the add-on in Home Assistant
 
@@ -34,7 +159,7 @@ Register map of the **Hoymiles HIT-10L-G3** three-phase hybrid inverter (with ba
 
 1. **Settings → Add-ons → Add-on store → ⋮ → Repositories** → add `https://github.com/strzempa/hoymiles-dts-modbus`.
 2. Install **Hoymiles HIT to MQTT**, leave `host: auto` (or enter the stick's IP) and start it. The **Mosquitto broker** add-on is required.
-3. Details: [`hoymiles2mqtt/DOCS.md`](hoymiles2mqtt/DOCS.md) (Polish).
+3. Details: [`hoymiles2mqtt/DOCS.md`](hoymiles2mqtt/DOCS.md#english) (English and Polish).
 
 The code this map comes from (Modbus client, reader, logger, monitor for macOS/Linux): [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor) — file `hoymiles_hit.py`. These are observations from one installation, not manufacturer documentation. Status as of **17.10.2026** (add-on: 1.1.6, 27.11.2026).
 
@@ -53,7 +178,7 @@ Confidence markers:
 - The stick **closes the socket after every transaction** — every request is a new TCP connection. For an invalid range it **does not return a Modbus exception, it just goes silent** — use a short timeout (≈ 5 s).
 - **Max. ~100 registers per request** — above that the stick truncates or hangs. Read in chunks.
 - Response time ~0.5 s per transaction; polling every **10 s** is safe.
-- Hardware and network details: [`hoymiles-hardware.md`](hoymiles-hardware.md).
+- Hardware and network details: [`hoymiles-hardware.en.md`](hoymiles-hardware.en.md).
 
 ### Two register spaces
 
@@ -234,7 +359,7 @@ How battery power was established: a dump of the whole block across sunset. 0x00
 - Decode status words 0x0005, 0x0019, 0x0025, 0x00F2–0x00F4 (change the mode in S-Miles and watch the block).
 - Check whether registers exist beyond 0x00FF and in other spaces (FC 0x03 below 40000).
 - ~~Establish whether the working mode and battery parameters are visible locally~~ — yes, and writable (section 6).
-- Confirm how 4301 (self-use minimum SOC) and 4302 (backup SOC) behave; find the 4300 value S-Miles uses for Time-of-Use.
+- Find the Time-of-Use reserved SOC and the dry-contact registers (section 6.1).
 
 ---
 
@@ -250,8 +375,8 @@ The settings S-Miles changes (working mode, SOC limits, charge/discharge power) 
 | 308 / 309 | SOC max / min | % | — |
 | 310 | grid charge power at low SOC | W | — |
 | 311 | SOC at which low-SOC grid charging starts | % | — |
-| **4300** | **EMS mode**: 0 self-use, 3 off-grid, 4 grid charge, 5 grid discharge (S-Miles TOU shows its own code) | enum | ✅ 0, 4, 5 |
-| 4301 | minimum SOC in self-use | % | 🟡 written, behaviour being verified |
+| **4300** | **EMS mode**: 0 self-use, 1 economic, 2 backup, 3 off-grid, 4 grid charge, 5 grid discharge, 6 peak shaving, 7 Time-of-Use, 8 AI — details in 6.1 | enum | ✅ all except 3 |
+| 4301 | minimum SOC in self-use (the battery stops discharging at this level) | % | ✅ |
 | 4302 | backup SOC | % | — |
 | **4303** | grid charge: target SOC (charging stops when exceeded) | % | ✅ |
 | **4304** | grid charge power | ×0.1 % of 10 kW (300 = 3.0 kW) | ✅ |
@@ -268,6 +393,34 @@ What we observed:
 - Write order: thresholds first, mode (4300) last. Read back afterwards.
 - Writes may end up in flash — don't write every few seconds. A few changes per day is the same load S-Miles generates.
 - At low SOC (20–22 %) the BMS SOC moves in steps (~5 min per 1 % at 3 kW) — don't use 1 % targets near the minimum for tests.
+
+### 6.1. Every setting of the S-Miles web panel, mapped (12.2026)
+
+Each setting below was written locally over Modbus (FC16) and checked in the S-Miles web panel (Settings → Battery settings), then restored. The panel shows whatever the inverter reports, so a local change appears there within seconds.
+
+**4300 — working mode** (S-Miles API code = register + 1):
+
+| 4300 | S-Miles panel | Parameters (registers) | Verified |
+|---|---|---|---|
+| 0 | Self-consumption | 4301 reserved SOC (min. SOC) | ✅ |
+| 1 | Economic | 4307 reserved SOC; 4308 number of rate plans; 4309–4312 date range (month, day → month, day); per plan: weekday mask (bit 0 = Mon … bit 6 = Sun, 31 = Mon–Fri, 96 = Sat–Sun), peak window (h, m → h, m), prices, off-peak window, prices — first plan from 4313 | ✅ mode, 4307 |
+| 2 | Backup | 4302 backup SOC | ✅ |
+| 3 | Off-grid | — | ⚠️ not tested on purpose |
+| 4 | Forced charging | 4303 target SOC, 4304 max. power ×0.1 % | ✅ |
+| 5 | Forced discharging | 4305 stop SOC, 4306 max. power ×0.1 % | ✅ |
+| 6 | Peak shaving | 4445 base SOC, 4446 reserved SOC, 4447 peak meter power (W) | ✅ 4446, 4447 |
+| 7 | Time-of-use | 4448 number of periods; 12 registers per period from 4449: charge from (h, m), charge to (h, m), charge power %, charge stop SOC, discharge from (h, m), discharge to (h, m), discharge power %, discharge stop SOC | ✅ 4454 (charge stop SOC of period 1) |
+| 8 | AI (S-Miles cloud plan) | — | ✅ mode |
+
+Other registers:
+
+- **306** max. battery charge power ×0.1 % — written and read back ✅ (not shown in the end-user panel; normally set by Hoymiles service).
+- The Time-of-Use "reserved SOC" shown in the panel is **not** in 4445–4472 — not found yet.
+- **Dry contacts** (alarm / load control / generator): 323 = 1, 324 = 0 look related, but writing 324 = 1 did not change the panel — not mapped.
+- **250–349** hold grid-code / protection parameters (e.g. 259 export limit) — deliberately not touched.
+- Panel actions without a local equivalent so far: inverter on / off / restart, firmware update. Not needed for day-to-day control.
+
+**Bottom line:** everything the end-user panel lets you change about the battery can be done locally — the cloud is only needed for firmware and remote access.
 
 Tool: [`tools/hoymiles_ems.py`](tools/hoymiles_ems.py) — `read`, `backup FILE`, `write REG=VAL …`, `restore FILE` (standard library only, whitelist of registers and ranges, read-back check). **Make a backup before the first write and use your own safety limits.**
 

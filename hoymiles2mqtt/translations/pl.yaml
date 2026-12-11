@@ -1,0 +1,28 @@
+configuration:
+  host:
+    name: Adres sticka
+    description: IP sticka DTS-WL-G3 albo „auto” — szukanie po numerze seryjnym / MAC (ARP, potem skan podsieci).
+  serial:
+    name: Numer seryjny falownika
+    description: Potwierdza, że znaleziony host to Twój falownik. Puste = pierwszy znaleziony falownik SunSpec.
+  interval:
+    name: Odczyt co (s)
+    description: Jak często czytać falownik. 10 s to dobry kompromis.
+  device_name:
+    name: Nazwa urządzenia
+    description: Nazwa urządzenia w Home Assistant.
+  base_topic:
+    name: Temat bazowy MQTT
+    description: Stan idzie na <baza>/state, dostępność na <baza>/availability.
+  log_level:
+    name: Poziom logów
+    description: "debug wypisuje każdy odczyt; na co dzień info."
+  forecast:
+    name: Prognoza PV
+    description: Prognoza z Open-Meteo kalibrowana na Twojej produkcji (włącz i wpisz współrzędne).
+  tariff_g13:
+    name: Stawki taryfy G13
+    description: Stawki netto zł/kWh z faktury (energia + dystrybucja zmienna + opłaty); VAT dolicza dodatek.
+  mqtt_override:
+    name: Zewnętrzny broker MQTT
+    description: Zostaw wyłączone — Supervisor poda dane Mosquitto. Włącz tylko dla brokera poza HA.
