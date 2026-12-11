@@ -169,7 +169,7 @@ hoymiles2mqtt to **jedyny** program rozmawiający ze stickiem: czyta co 10 s, a 
 | `hoymiles/state` | ← | bieżące wartości (PV, sieć, bateria, SOC, fazy …) |
 | `hoymiles/ems/state` | ← retained | `mode`, `preset`, `self_use_min_soc`, `backup_soc`, `charge_soc`, `charge_power_w`, `discharge_soc`, `discharge_power_w`, `max_charge_power_w`, surowe `registers` |
 | `hoymiles/ems/set` | → | komenda (niżej); **nie** publikuj jej z retain |
-| `hoymiles/ems/result` | ← retained | `ok`, `written`, `mismatch`, `error`, `request`, `state` |
+| `hoymiles/ems/result` | ← retained | `ok`, `written`, `before` (poprzednie wartości), `mismatch`, `error`, `request`, `source`, `state` |
 
 Komendy — samo słowo albo JSON; klucze można łączyć:
 
@@ -181,6 +181,7 @@ Komendy — samo słowo albo JSON; klucze można łączyć:
 | `discharge` (albo `5`) / `{"preset":"discharge","soc":30,"power_w":5000}` | 4305, 4306, 4300 = 5 — sprzedaż do sieci |
 | `{"mode":"peak_shaving"}` albo `{"mode":6}` | tylko 4300: `self_use`, `economic`, `backup`, `off_grid`, `charge`, `discharge`, `peak_shaving`, `tou`, `ai` |
 | `{"self_use_min_soc":40}`, `{"charge_soc":90}`, `{"charge_power_w":2500}`, `{"discharge_soc":50}`, `{"discharge_power_w":4000}`, `{"backup_soc":80}` | pojedynczy parametr |
+| opcjonalne `"source":"moja-aplikacja"` w dowolnej komendzie JSON | nie zapisuje — wraca w `ems/result` do historii zmian |
 | `{"registers":{"4447":3000}}` | surowy zapis w obszarze EMS 306–311 / 4300–4472 (inne z opcją `allow_any_register`) |
 
 Moc w W przeliczana jest przez `rated_power_w` (domyślnie 10000 = HIT-10L): 3000 W → 300 (×0,1 %). W Home Assistant dodatek tworzy też **select „Tryb EMS”** i encje **number** dla progów i mocy — bez YAML.

@@ -169,7 +169,7 @@ hoymiles2mqtt is the **only** program talking to the stick: it reads every 10 s 
 | `hoymiles/state` | ← | live values (PV, grid, battery, SOC, phases …) |
 | `hoymiles/ems/state` | ← retained | `mode`, `preset`, `self_use_min_soc`, `backup_soc`, `charge_soc`, `charge_power_w`, `discharge_soc`, `discharge_power_w`, `max_charge_power_w`, raw `registers` |
 | `hoymiles/ems/set` | → | command (below); do **not** publish it retained |
-| `hoymiles/ems/result` | ← retained | `ok`, `written`, `mismatch`, `error`, `request`, `state` |
+| `hoymiles/ems/result` | ← retained | `ok`, `written`, `before` (old values), `mismatch`, `error`, `request`, `source`, `state` |
 
 Commands — a bare word or JSON; keys can be combined:
 
@@ -181,6 +181,7 @@ Commands — a bare word or JSON; keys can be combined:
 | `discharge` (or `5`) / `{"preset":"discharge","soc":30,"power_w":5000}` | 4305, 4306, 4300 = 5 — sell to the grid |
 | `{"mode":"peak_shaving"}` or `{"mode":6}` | 4300 only: `self_use`, `economic`, `backup`, `off_grid`, `charge`, `discharge`, `peak_shaving`, `tou`, `ai` |
 | `{"self_use_min_soc":40}`, `{"charge_soc":90}`, `{"charge_power_w":2500}`, `{"discharge_soc":50}`, `{"discharge_power_w":4000}`, `{"backup_soc":80}` | the single parameter |
+| optional `"source":"my-app"` in any JSON command | not written — echoed in `ems/result` for change history |
 | `{"registers":{"4447":3000}}` | raw writes in the EMS area 306–311 / 4300–4472 (others with option `allow_any_register`) |
 
 Power in W is converted with `rated_power_w` (default 10000 = HIT-10L): 3000 W → 300 (×0.1 %). In Home Assistant the add-on also creates a **select "Tryb EMS"** and **number** entities for the thresholds and powers — no YAML needed.

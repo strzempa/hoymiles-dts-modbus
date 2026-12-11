@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1 — 11.12.2026
+- 🇬🇧 `<base>/ems/result` now carries `before` (old values of the written registers) and `source` (optional `"source"` field of the command, e.g. `mcp`) — enough to keep a human-readable change history in Home Assistant. `hoymiles-mcp` tags its commands with `source: mcp`.
+- 🇵🇱 `<baza>/ems/result` zawiera teraz `before` (poprzednie wartości zapisanych rejestrów) i `source` (opcjonalne pole `"source"` komendy, np. `mcp`) — wystarczy do czytelnej historii zmian w Home Assistant. `hoymiles-mcp` oznacza swoje komendy `source: mcp`.
+
 ## 1.2.0 — 11.12.2026
 - 🇬🇧 **Battery control over MQTT.** The add-on reads the EMS settings every minute (`<base>/ems/state`, retained) and executes commands from `<base>/ems/set`: presets `normal` / `hold` / `charge` / `discharge` (also evcc batterymode 1/2/3/5), any mode (`{"mode":"peak_shaving"}`), single parameters or raw EMS registers. Parameters first, mode last, only what differs, then a read-back; result on `<base>/ems/result`. New HA entities: select "Tryb EMS", numbers for SOC thresholds and powers, diagnostic "Ostatnia komenda EMS". New options `ems.*` (write on by default). The add-on stays the stick's only Modbus client — other programs use MQTT.
 - 🇬🇧 `hoymiles_mcp.py` (`hoymiles-mcp`): MCP server for MQTT — AI assistants read the broker and send whitelisted commands (`hoymiles_status`, `hoymiles_set`, `mqtt_read`, `mqtt_publish`), no Home Assistant needed.

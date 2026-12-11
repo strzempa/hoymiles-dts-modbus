@@ -215,7 +215,7 @@ def tool_hoymiles_set(preset=None, mode=None, soc=None, power_w=None, self_use_m
     if not cmd:
         raise ValueError("give preset, mode or a parameter")
     sent = time.time()
-    B.publish(BASE + "/ems/set", json.dumps(cmd))
+    B.publish(BASE + "/ems/set", json.dumps(dict(cmd, source="mcp")))
     hits = B.read(BASE + "/ems/result", float(wait_s), newer_than=sent)
     if not hits:
         return {"sent": cmd, "ok": None, "error": "no result on %s/ems/result within %ss" % (BASE, wait_s)}
