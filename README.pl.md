@@ -2,6 +2,8 @@
 
 # Hoymiles HIT + stick DTS — mapa rejestrów Modbus TCP + integracja z Home Assistant
 
+Mapa rejestrów hybrydy **Hoymiles HIT-10L-G3** czytanej lokalnie po **Modbus TCP** przez stick **DTS-WL-G3**, dodatek Home Assistant `hoymiles2mqtt` i — od **1.2.0** — **sterowanie baterią przez MQTT** (`hoymiles/ems/set`): HA, evcc, Node-RED albo skrypt zmieniają tryb bez własnego połączenia Modbus. Działa też **bez Home Assistant** (Docker / systemd), a logika zapisu to mały **CLI z pip** (`hoymiles-ems`).
+
 > [!IMPORTANT]
 > ## 🔎 SZUKAM INFORMACJI O POZOSTAŁYCH REJESTRACH — POMÓŻ!
 >
@@ -23,14 +25,17 @@
 - [`README.pl.md`](README.pl.md) — mapa rejestrów (ten plik; po angielsku: [`README.md`](README.md)),
 - [`hoymiles-hardware.md`](hoymiles-hardware.md) — stick DTS-WL-G3, sieć, jak znaleźć falownik i jak z nim rozmawiać,
 - [`home-assistant.md`](home-assistant.md) — co zrobić, żeby falownik działał w Home Assistant (MQTT, panel Energia, karty),
-- [`hoymiles2mqtt/`](hoymiles2mqtt) — **dodatek Home Assistant** (instalacja niżej, tylko odczyt),
-- [`tools/hoymiles_ems.py`](tools/hoymiles_ems.py) — odczyt i **zapis** ustawień EMS (tryb, progi SOC, moce) lokalnie, bez S-Miles (sekcja 6).
+- [`hoymiles2mqtt/`](hoymiles2mqtt) — **dodatek Home Assistant**: odczyt + sterowanie baterią przez MQTT (instalacja niżej),
+- [`docker-compose.yml`](docker-compose.yml) + [`.env.example`](.env.example) — ten sam most **bez Home Assistant**,
+- [`hoymiles2mqtt/hoymiles_ems.py`](hoymiles2mqtt/hoymiles_ems.py) — odczyt / **zapis** ustawień EMS: CLI `hoymiles-ems` (pip) i biblioteka Pythona (sekcja 6),
+- [`examples/evcc/evcc.yaml`](examples/evcc/evcc.yaml) — evcc: sieć, PV, bateria i sterowanie baterią przez MQTT,
+- [`examples/home-assistant/hoymiles_ems_schedule.yaml`](examples/home-assistant/hoymiles_ems_schedule.yaml) — paczka HA: okna ładowania / trzymania / sprzedaży robione przez HA, ze strażnikiem.
 
 ## Jak to działa — diagramy
 
 ### Co z czym rozmawia
 
-Stick DTS-WL-G3 to jedyna brama do falownika. Rozmawia z chmurą Hoymiles (S-Miles) **i** odpowiada na Modbus TCP w sieci lokalnej — obie drogi widzą i zmieniają te same rejestry.
+Stick DTS-WL-G3 to jedyna brama do falownika. Rozmawia z chmurą Hoymiles (S-Miles) **i** odpowiada na Modbus TCP w sieci lokalnej — obie drogi widzą i zmieniają te same rejestry. Lokalnie stick obsługuje **jednego klienta Modbus**, więc tym klientem jest hoymiles2mqtt, a cała reszta (Home Assistant, evcc, Node-RED, skrypty) idzie przez MQTT.
 
 ```mermaid
 flowchart TB
@@ -43,28 +48,30 @@ flowchart TB
         direction TB
         INV["⚡ Falownik HIT-10L-G3<br/>+ bateria"]
         STICK["📡 Stick DTS-WL-G3<br/>Modbus TCP :502"]
-        ADDON["🧩 Dodatek hoymiles2mqtt<br/>(odczyt co 10 s)"]
-        TOOL["🛠️ tools/hoymiles_ems.py<br/>albo automatyzacja HA"]
+        ADDON["🧩 hoymiles2mqtt<br/>dodatek HA albo Docker<br/>jedyny klient Modbus"]
         MQTT[("📨 Broker MQTT<br/>Mosquitto")]
         HA["🏡 Home Assistant<br/>encje · Energia · automatyzacje"]
+        OTHER["🔌 evcc · Node-RED · openHAB<br/>ioBroker · hoymiles-ems --mqtt"]
     end
 
     APP <--> SMILES
     SMILES <-->|"telemetria ↑ / ustawienia ↓"| STICK
     INV <-->|szyna wewnętrzna| STICK
-    STICK <-->|"odczyt FC03 / FC04 → rejestry"| ADDON
-    ADDON -->|"JSON stanu + discovery"| MQTT
-    MQTT --> HA
-    HA -->|"uruchamia"| TOOL
-    STICK <-->|"zapis FC16 (tryb EMS, SOC, moc)<br/>+ odczyt kontrolny FC03"| TOOL
+    STICK <-->|"odczyt FC03 / FC04 co 10 s<br/>zapis FC16 + odczyt kontrolny"| ADDON
+    ADDON <-->|"state ↑ · ems/state ↑<br/>ems/set ↓ · ems/result ↑"| MQTT
+    MQTT <--> HA
+    MQTT <--> OTHER
 ```
 
 ### Wszystkie możliwe kierunki komunikacji
 
 | Skąd → dokąd | Droga | Co płynie | Stan |
 |---|---|---|---|
-| Falownik → Home Assistant | stick → Modbus TCP (FC03 SunSpec, FC04 blok producenta) → dodatek → MQTT | PV, AC, fazy, zużycie domu, bateria, SOC, temperatury (ustawienia EMS: `tools/hoymiles_ems.py read`) | ✅ co 10 s |
-| Home Assistant → falownik | automatyzacja / `tools/hoymiles_ems.py` → Modbus TCP FC16 → stick | tryb EMS (zużycie własne / ładowanie z sieci / rozładowanie do sieci), docelowy SOC, moc ładowania/rozładowania | ✅ sprawdzone 12.2026 |
+| Falownik → Home Assistant / dowolny klient MQTT | stick → Modbus TCP (FC03 SunSpec, FC04 blok producenta) → hoymiles2mqtt → MQTT `hoymiles/state` | PV, AC, fazy, zużycie domu, bateria, SOC, temperatury | ✅ co 10 s |
+| Ustawienia EMS falownika → MQTT | stick → FC03 306–311, 4300–4307 → hoymiles2mqtt → `hoymiles/ems/state` (retained) | tryb, progi SOC, moce ładowania / rozładowania | ✅ co minutę + po każdej komendzie |
+| Home Assistant → falownik | encje select / number albo `mqtt.publish` → `hoymiles/ems/set` → hoymiles2mqtt → FC16 → stick | tryb EMS, docelowy SOC, moc ładowania / rozładowania | ✅ sprawdzone 12.2026 |
+| evcc / Node-RED / skrypt → falownik | `hoymiles/ems/set` (np. `charge`, `hold`, JSON) → hoymiles2mqtt → FC16 | presety normal / hold / charge / discharge, dowolny rejestr EMS | ✅ |
+| hoymiles2mqtt → Ty | `hoymiles/ems/result` | ok / błąd, co zapisano, odczyt kontrolny | ✅ |
 | Aplikacja S-Miles → falownik | aplikacja → chmura → stick | tryb, okna TOU, parametry baterii | ✅ (droga producenta) |
 | Zmiana w S-Miles → Home Assistant | chmura zapisuje rejestry → widać lokalnie (np. 4300 = 7 dla TOU) | aktualny tryb ustawiony w aplikacji | ✅ |
 | Zmiana z Home Assistant → aplikacja S-Miles | zapis lokalny → falownik → telemetria sticka → chmura | aplikacja pokazuje „wymuszenie ładowania / rozładowania” | ✅ |
@@ -89,7 +96,7 @@ sequenceDiagram
         Note over A: sprawdź id transakcji, kod funkcji i długość<br/>przy niezgodności odrzuć próbkę
         A->>M: hoymiles/state (płaski JSON) → encje
     end
-    Note over A,S: ustawienia EMS (FC03 306–311, 4300–4306): odczyt przez tools/hoymiles_ems.py read
+    Note over A,S: co 6. cykl także FC03 306–311 + 4300–4307 → hoymiles/ems/state (retained)
 ```
 
 ### Zapis (zmiana trybu baterii lokalnie)
@@ -97,22 +104,23 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     autonumber
-    participant H as Automatyzacja HA / hoymiles_ems.py
+    participant H as HA / evcc / Node-RED
+    participant M as Broker MQTT
+    participant A as hoymiles2mqtt
     participant S as Stick DTS :502
     participant I as Falownik + bateria
-    participant C as Chmura / aplikacja S-Miles
-    H->>S: odczyt FC03 306–311, 4300–4306 (kopia / „przed”)
-    H->>S: FC16 4303 = docelowy SOC
-    H->>S: FC16 4304 = moc ładowania (300 = 3 kW)
-    H->>S: FC16 4300 = 4 (ładowanie z sieci) — tryb zawsze na końcu
+    H->>M: hoymiles/ems/set {"preset":"charge","soc":80,"power_w":3000}
+    M->>A: komenda (kolejka, wykonanie między dwoma odczytami)
+    A->>S: odczyt FC03 306–311, 4300–4307 („przed”)
+    A->>S: FC16 4303 = 80 · 4304 = 300 — tylko to, co się różni
+    A->>S: FC16 4300 = 4 (ładowanie z sieci) — tryb zawsze na końcu
     S->>I: nowe ustawienia
     I-->>I: w kilka sekund ładuje z sieci
-    H->>S: odczyt kontrolny FC03 — potwierdzenie wartości
-    I-->>S: stan
-    S-->>C: telemetria
-    C-->>C: aplikacja pokazuje „wymuszenie ładowania”
+    A->>S: odczyt kontrolny FC03
+    A->>M: hoymiles/ems/result {"ok":true,"written":{…}} + hoymiles/ems/state
+    M->>H: wynik, encje się aktualizują
     Note over I: zatrzymuje się sam, gdy SOC > 4303
-    H->>S: FC16 4300 = 0 (powrót do zużycia własnego)
+    H->>M: hoymiles/ems/set "normal" (powrót do zużycia własnego)
 ```
 
 ### Tryby EMS, które można ustawić (rejestr 4300)
@@ -151,15 +159,87 @@ flowchart TB
 
 ---
 
+## Sterowanie baterią przez MQTT (hoymiles2mqtt ≥ 1.2.0)
+
+hoymiles2mqtt to **jedyny** program rozmawiający ze stickiem: czyta co 10 s, a między odczytami wykonuje komendy z MQTT. Każdy zapis: najpierw parametry, tryb (4300) na końcu, tylko rejestry, które się różnią, potem odczyt kontrolny. Tematy (domyślna baza `hoymiles`):
+
+| Temat | Kierunek | Treść |
+|---|---|---|
+| `hoymiles/state` | ← | bieżące wartości (PV, sieć, bateria, SOC, fazy …) |
+| `hoymiles/ems/state` | ← retained | `mode`, `preset`, `self_use_min_soc`, `backup_soc`, `charge_soc`, `charge_power_w`, `discharge_soc`, `discharge_power_w`, `max_charge_power_w`, surowe `registers` |
+| `hoymiles/ems/set` | → | komenda (niżej); **nie** publikuj jej z retain |
+| `hoymiles/ems/result` | ← retained | `ok`, `written`, `mismatch`, `error`, `request`, `state` |
+
+Komendy — samo słowo albo JSON; klucze można łączyć:
+
+| Treść | Zapisywane rejestry |
+|---|---|
+| `normal` (albo evcc `1`) | 4301 = `min_soc` (opcja, domyślnie 20), 4300 = 0 — zużycie własne |
+| `hold` (albo `2`) | 4301 = bieżący SOC, 4300 = 0 — bez rozładowania, nadwyżka PV dalej ładuje |
+| `charge` (albo `3`) / `{"preset":"charge","soc":80,"power_w":3000}` | 4303, 4304, 4300 = 4 — ładowanie z sieci |
+| `discharge` (albo `5`) / `{"preset":"discharge","soc":30,"power_w":5000}` | 4305, 4306, 4300 = 5 — sprzedaż do sieci |
+| `{"mode":"peak_shaving"}` albo `{"mode":6}` | tylko 4300: `self_use`, `economic`, `backup`, `off_grid`, `charge`, `discharge`, `peak_shaving`, `tou`, `ai` |
+| `{"self_use_min_soc":40}`, `{"charge_soc":90}`, `{"charge_power_w":2500}`, `{"discharge_soc":50}`, `{"discharge_power_w":4000}`, `{"backup_soc":80}` | pojedynczy parametr |
+| `{"registers":{"4447":3000}}` | surowy zapis w obszarze EMS 306–311 / 4300–4472 (inne z opcją `allow_any_register`) |
+
+Moc w W przeliczana jest przez `rated_power_w` (domyślnie 10000 = HIT-10L): 3000 W → 300 (×0,1 %). W Home Assistant dodatek tworzy też **select „Tryb EMS”** i encje **number** dla progów i mocy — bez YAML.
+
+```bash
+mosquitto_pub -h BROKER -t hoymiles/ems/set -m charge
+mosquitto_pub -h BROKER -t hoymiles/ems/set -m '{"preset":"discharge","soc":40,"power_w":5000}'
+mosquitto_sub -h BROKER -t hoymiles/ems/result -C 1
+```
+
+### Jeden stick = jeden klient Modbus
+
+DTS-WL-G3 odpowiada jednemu połączeniu naraz i zamyka gniazdo po każdej transakcji. Dwa programy odpytujące go jednocześnie (np. dodatek i evcc albo logger na laptopie) dostają cudze odpowiedzi, ucięte ramki i timeouty. Uruchom **jeden** hoymiles2mqtt, a resztę podłącz przez MQTT. `hoymiles-ems --host …` (bezpośredni Modbus) jest dla instalacji bez hoymiles2mqtt albo do szybkiego testu, gdy jest zatrzymany; przy działającym hoymiles2mqtt używaj `hoymiles-ems --mqtt BROKER …`.
+
+## Bez Home Assistant
+
+**Docker** (amd64 / arm64, także Raspberry Pi):
+
+```bash
+git clone https://github.com/strzempa/hoymiles-dts-modbus && cd hoymiles-dts-modbus
+cp .env.example .env        # broker, adres sticka, moc znamionowa
+docker compose up -d --build
+```
+
+Kontener używa sieci hosta (po zmianie adresu z DHCP znajduje stick przez ARP / skan podsieci) i trzyma liczniki kWh w `./data`. Działa z każdym klientem MQTT: openHAB (binding MQTT, JSONPATH), ioBroker (adapter mqtt), Node-RED, Domoticz, Grafana przez Telegraf. Bez Dockera: [`hoymiles2mqtt/hoymiles2mqtt.service`](hoymiles2mqtt/hoymiles2mqtt.service) (systemd, Python 3 + `paho-mqtt`).
+
+**CLI / biblioteka Pythona:**
+
+```bash
+pip install "hoymiles-ems[mqtt] @ git+https://github.com/strzempa/hoymiles-dts-modbus"
+hoymiles-ems --host 192.0.2.10 read                     # bezpośredni Modbus (nic innego nie odpytuje sticka)
+hoymiles-ems --host 192.0.2.10 backup ems.json
+hoymiles-ems --host 192.0.2.10 set charge --soc 80 --power 3000
+hoymiles-ems --mqtt 192.0.2.5 set hold                  # przez działający hoymiles2mqtt
+hoymiles-ems --host 192.0.2.10 restore ems.json
+```
+
+```python
+import hoymiles_ems as ems
+st = ems.Stick("192.0.2.10")
+print(ems.describe(ems.read_all(st)))
+ems.apply(st, ems.build_changes({"preset": "discharge", "soc": 40, "power_w": 4000}))
+```
+
+**evcc:** [`examples/evcc/evcc.yaml`](examples/evcc/evcc.yaml) — liczniki sieci, PV i baterii z `hoymiles/state` oraz `batterymode` (normal / hold / charge, opcjonalnie discharge) przez `hoymiles/ems/set`. evcc nie otwiera własnego połączenia Modbus.
+
+**Harmonogram w Home Assistant bez własnego kodu:** [`examples/home-assistant/hoymiles_ems_schedule.yaml`](examples/home-assistant/hoymiles_ems_schedule.yaml) — podejście, którego sami używamy: HA przełącza o ustawionych godzinach między zużyciem własnym, ładowaniem z sieci, trzymaniem i sprzedażą (falownik nie potrzebuje własnego programu TOU), a strażnik ponawia komendę i powiadamia, gdy falownik pokazuje co innego.
+
+---
+
 ## Instalacja dodatku w Home Assistant
 
 [![Dodaj repozytorium do Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fstrzempa%2Fhoymiles-dts-modbus)
 
 1. **Ustawienia → Dodatki → Sklep → ⋮ → Repozytoria** → dodaj `https://github.com/strzempa/hoymiles-dts-modbus`.
 2. Zainstaluj **Hoymiles HIT to MQTT**, zostaw `host: auto` (albo wpisz IP sticka) i uruchom. Potrzebny dodatek **Mosquitto broker**.
-3. Szczegóły: [`hoymiles2mqtt/DOCS.md`](hoymiles2mqtt/DOCS.md#polski).
+3. Sterowanie baterią jest domyślnie włączone (`ems.write`); ustaw `ems.rated_power_w`, jeśli Twój falownik nie ma 10 kW.
+4. Szczegóły: [`hoymiles2mqtt/DOCS.md`](hoymiles2mqtt/DOCS.md#polski).
 
-Kod, z którego pochodzi ta mapa (klient Modbus, odczyt, logger, monitor na macOS/Linux): [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor) — plik `hoymiles_hit.py`. To obserwacje z jednej instalacji, a nie dokumentacja producenta. Stan na **17.10.2026** (dodatek: 1.1.6, 27.11.2026).
+Kod, z którego pochodzi ta mapa (klient Modbus, odczyt, logger, monitor na macOS/Linux): [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor) — plik `hoymiles_hit.py`. To obserwacje z jednej instalacji, a nie dokumentacja producenta. Stan na **17.10.2026** (dodatek: 1.2.0, 11.12.2026).
 
 Oznaczenia pewności:
 
@@ -346,7 +426,7 @@ Jak ustalono moc baterii: zrzut całego bloku przez zachód słońca. 0x00C1 śl
 - **Sieci nie ma w rejestrach** — tylko wyliczenie (sekcja 3.3).
 - **Energii (kWh) nie ma w rejestrach** (albo jej nie znaleźliśmy) — liczyć całką z mocy (trapezy, bez łatania przerw > 2 min).
 - **Tryb AI falownika** (w S-Miles) sam ładuje baterię z sieci i wieczorem sprzedaje ją do sieci — moc AC i moc baterii mogą być duże przy zerowym PV. To normalne, nie błąd odczytu.
-- **Jeden klient Modbus** — wyłącz inne loggery, zanim podłączysz Home Assistant.
+- **Jeden klient Modbus** — wyłącz inne loggery, zanim podłączysz Home Assistant; inne programy niech korzystają z MQTT (patrz „Jeden stick = jeden klient Modbus”).
 
 ---
 
@@ -420,12 +500,13 @@ Pozostałe rejestry:
 
 **Wniosek:** wszystko, co panel użytkownika pozwala zmienić w baterii, da się zrobić lokalnie — chmura jest potrzebna tylko do firmware i dostępu zdalnego.
 
-Narzędzie: [`tools/hoymiles_ems.py`](tools/hoymiles_ems.py) — `read`, `backup PLIK`, `write REJ=WART …`, `restore PLIK` (tylko biblioteka standardowa, lista dozwolonych rejestrów i zakresów, odczyt kontrolny). **Przed pierwszym zapisem zrób kopię i ustaw własne granice bezpieczeństwa.**
+Narzędzie: [`hoymiles_ems.py`](hoymiles2mqtt/hoymiles_ems.py) — CLI `hoymiles-ems` (`read`, `backup PLIK`, `set normal|hold|charge|discharge`, `mode NAZWA`, `write REJ=WART …`, `restore PLIK`; tylko biblioteka standardowa, kontrola zakresów, odczyt kontrolny) i silnik komend MQTT. Stara ścieżka `tools/hoymiles_ems.py` dalej działa. Przed pierwszym zapisem zrób kopię.
 
 ---
 
 ## Historia zmian
 
+- **11.12.2026 (1.2.0):** sterowanie baterią przez MQTT w hoymiles2mqtt (`hoymiles/ems/set|state|result`, encje select/number w HA), samodzielny obraz Docker i compose, CLI z pip `hoymiles-ems`, przykład evcc, paczka harmonogramu HA; diagramy pokazują architekturę z jednym klientem.
 - **11.12.2026:** sekcja 6 — rejestry holding z ustawieniami EMS; zapis lokalny (tryb 0/4/5, 4303–4306) sprawdzony na prawdziwym HIT-10L-G3 i potwierdzony w S-Miles; `tools/hoymiles_ems.py`.
 - **27.11.2026:** repozytorium jest repozytorium dodatków Home Assistant (`hoymiles2mqtt` 1.1.6, tylko odczyt); README po angielsku i po polsku.
 - **17.10.2026:** pierwsza wersja repo: mapa z `hoymiles_hit.py` (HoymilesMonitor) i dodatku `hoymiles2mqtt` 1.1.3; statystyki całego bloku 0x0000–0x00FF z ≈ 35 tys. zrzutów (14.08–24.09.2026) → tabele kandydatów ❓.
@@ -441,7 +522,7 @@ Narzędzie: [`tools/hoymiles_ems.py`](tools/hoymiles_ems.py) — `read`, `backup
 - Aplikacja **S-Miles** (Hoymiles) — porównanie wartości w tej samej minucie.
 - Własne obserwacje: zrzuty całego bloku co ~30 s od 14.08.2026, testy przy znanych obciążeniach (ładowanie auta 11,9 kW), bilans DC baterii przez zachód słońca.
 
-Rejestry pochodzą z jednej instalacji: **HIT-10L-G3** (firmware 10502), stick **DTS-WL-G3** podłączony kablem, 3 trackery MPPT, bateria 16 kWh. Inne modele i wersje firmware mogą się różnić. Korzystasz na własne ryzyko; dodatek tylko czyta, a `tools/hoymiles_ems.py` zapisuje wyłącznie na Twoje polecenie.
+Rejestry pochodzą z jednej instalacji: **HIT-10L-G3** (firmware 10502), stick **DTS-WL-G3** podłączony kablem, 3 trackery MPPT, bateria 16 kWh. Inne modele i wersje firmware mogą się różnić. Korzystasz na własne ryzyko; nic nie jest zapisywane bez Twojej komendy (MQTT albo CLI), a `ems.write: false` robi z dodatku czysty odczyt.
 
 ## Support
 

@@ -10,7 +10,7 @@ RUN apk add --no-cache python3 py3-pip iproute2 iputils tzdata \
     && pip3 install --no-cache-dir --break-system-packages "paho-mqtt>=1.6"
 
 WORKDIR /app
-COPY hoymiles_hit.py hoymiles2mqtt.py hoymiles_forecast_ha.py tariff_g13.py /app/
+COPY hoymiles_hit.py hoymiles2mqtt.py hoymiles_ems.py hoymiles_forecast_ha.py tariff_g13.py /app/
 # Historia produkcji do kalibracji prognozy zbiera się sama w /data
 # (opcjonalnie /app/history_seed.json jako start -- nie jest dołączony).
 COPY run.sh /run.sh

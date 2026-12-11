@@ -14,10 +14,13 @@ Environment=MQTT_USER=mqtt
 Environment=MQTT_PASSWORD=change-me
 Environment=STATE_FILE=/var/lib/hoymiles2mqtt/energy.json
 Environment=LOG_LEVEL=info
+Environment=EMS_WRITE=true
+Environment=RATED_POWER_W=10000
 StateDirectory=hoymiles2mqtt
 ExecStart=/usr/bin/python3 /opt/hoymiles2mqtt/hoymiles2mqtt.py
 Restart=always
 RestartSec=10
+# Files: hoymiles2mqtt.py, hoymiles_hit.py, hoymiles_ems.py, hoymiles_forecast_ha.py, tariff_g13.py
 # resolve_host used ping/arp; keep the sandbox loose enough for raw sockets.
 NoNewPrivileges=true
 

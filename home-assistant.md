@@ -9,9 +9,8 @@ Architektura użyta u mnie:
 ```mermaid
 flowchart LR
     INV["Falownik HIT"] --- STICK["Stick DTS-WL-G3"]
-    STICK -->|"Modbus TCP :502 (odczyt)"| ADDON["Dodatek hoymiles2mqtt (Python)"]
-    ADDON -->|"MQTT (Mosquitto)"| HA["Home Assistant (MQTT Discovery)"]
-    HA -.->|"opcjonalnie: zapis FC16 (tools/hoymiles_ems.py)"| STICK
+    STICK <-->|"Modbus TCP :502 (odczyt + zapis FC16)"| ADDON["Dodatek hoymiles2mqtt (Python)"]
+    ADDON <-->|"MQTT (Mosquitto): stan ↑ · ems/set ↓"| HA["Home Assistant (MQTT Discovery)"]
 ```
 
 Dodatek to lokalny add-on HAOS: co 10 s czyta blok producenta (mapa w [`README.pl.md`](README.pl.md)), spłaszcza wynik do JSON-a, publikuje go do MQTT i ogłasza encje przez **MQTT Discovery** — nic nie trzeba wpisywać do `configuration.yaml`. Logika odczytu jest w `hoymiles_hit.py` z [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor).
@@ -68,7 +67,7 @@ Pełna dokumentacja dodatku: [`hoymiles2mqtt/DOCS.md`](hoymiles2mqtt/DOCS.md#pol
 | moc baterii | 0x00C1 | **+ = rozładowanie, − = ładowanie**; rozbić na `ładowanie` i `rozładowanie` |
 | SOC | 0x009F | % |
 | napięcia / prądy faz, temperatury | sekcje 3.2–3.4 README, SunSpec 701 | jako encje diagnostyczne |
-| tryb EMS i ustawienia | FC03 306–311, 4300–4306 | odczyt: `tools/hoymiles_ems.py read` (sekcja 6 README) |
+| tryb EMS i ustawienia | FC03 306–311, 4300–4307 | select „Tryb EMS” + encje number z dodatku (≥ 1.2.0), `hoymiles/ems/state` |
 
 **Prądy czytaj jako `s16`** — inaczej przy małych ujemnych prądach wyjdzie ~655 A.
 
@@ -118,26 +117,28 @@ Nazwy encji zależą od Twojego dodatku — podmień na swoje.
 
 ## 7. Sterowanie baterią lokalnie (opcjonalnie)
 
-Od 12.2026 ustawienia EMS da się lokalnie **zapisywać** (sekcja 6 README). Typowy układ w Home Assistant:
+Od 12.2026 ustawienia EMS da się lokalnie **zapisywać** (sekcja 6 README), a od dodatku 1.2.0 bez żadnego dodatkowego narzędzia: zmieniasz encje **select „Tryb EMS”** / **number** albo publikujesz na `hoymiles/ems/set` (README, „Sterowanie baterią przez MQTT”). Typowy układ:
 
 ```mermaid
 flowchart LR
     PRICE["strefa taryfy / cena rynkowa"] --> DEC{"co teraz?"}
     SOC["SOC baterii"] --> DEC
     FC["prognoza PV"] --> DEC
-    DEC -->|tanio| CH["4303 = cel, 4304 = moc, 4300 = 4"]
-    DEC -->|drogo| DIS["4305 = SOC końca, 4306 = moc, 4300 = 5"]
-    DEC -->|normalnie| SU["4301 = min. SOC, 4300 = 0"]
-    CH & DIS & SU --> WR["shell_command → tools/hoymiles_ems.py write …"]
-    WR --> RB["odczyt kontrolny + powiadomienie przy błędzie"]
+    DEC -->|tanio| CH["charge: 4303 cel, 4304 moc, 4300 = 4"]
+    DEC -->|drogo| DIS["discharge: 4305 SOC końca, 4306 moc, 4300 = 5"]
+    DEC -->|na później| HO["hold: 4301 = SOC teraz, 4300 = 0"]
+    DEC -->|normalnie| SU["normal: 4301 = min. SOC, 4300 = 0"]
+    CH & DIS & HO & SU --> WR["mqtt.publish → hoymiles/ems/set"]
+    WR --> RB["dodatek zapisuje + sprawdza odczytem → hoymiles/ems/result"]
 ```
 
-- Wołaj `tools/hoymiles_ems.py` z `shell_command`, zapisuj tylko przy zmianie (kilka razy dziennie), zawsze sprawdzaj odczytem.
-- Zostaw S-Miles jako zapas: gdy stick przestanie odpowiadać, przełączysz tryb w aplikacji.
+- Gotowa paczka: [`examples/home-assistant/hoymiles_ems_schedule.yaml`](examples/home-assistant/hoymiles_ems_schedule.yaml) — okna ładowania / trzymania / sprzedaży ustawiane w UI, komenda tylko przy zmianie celu, strażnik ponawia ją i powiadamia, gdy falownik pokazuje co innego albo komenda się nie uda.
+- Komendy wysyłaj tylko przy zmianie (kilka razy dziennie) — zapis może trafiać do flash.
+- **Nie** wołaj drugiego narzędzia Modbus (`shell_command` z bezpośrednim Modbusem), gdy działa dodatek — stick obsługuje jednego klienta; używaj MQTT.
 
 ## 8. Dobre praktyki
 
-- **Jeden klient Modbus.** Dodatek w HA = jedyny czytający (zapisujący musi ponawiać przy kolizji).
+- **Jeden klient Modbus.** Dodatek = jedyny czytający i zapisujący; cała reszta idzie przez MQTT.
 - **Odrzucaj podejrzane próbki** (sieć 500 V, 24 Hz, prąd 655 A) zamiast je publikować.
 - Porównuj z S-Miles **w tej samej minucie** i przy dużym znanym obciążeniu.
 - Wyklucz z rekordera encje „śmieciowe” (np. chwilowa sprawność PV→AC) — dużo zapisów, mało wartości.

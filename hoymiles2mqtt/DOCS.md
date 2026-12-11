@@ -14,7 +14,7 @@ trzeba wpisywać do `configuration.yaml`.
 Rozmowę z falownikiem robi `hoymiles_hit.py` (ten sam moduł co w
 [HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor)), a `hoymiles2mqtt.py`
 spłaszcza wynik `read_live()`, integruje moc do kWh i wysyła to do brokera.
-Dodatek **tylko czyta** — nie zapisuje żadnego rejestru. Do lokalnej zmiany trybu baterii służy `tools/hoymiles_ems.py` (sekcja 6 README repozytorium).
+Od wersji **1.2.0** dodatek także **steruje baterią**: wykonuje komendy z MQTT `hoymiles/ems/set` (tryb, progi SOC, moce) i tworzy w HA encje *select* „Tryb EMS” i *number* dla progów i mocy. Jest jedynym klientem sticka, więc evcc, Node-RED czy skrypty sterują przez MQTT, a nie własnym Modbusem. Opis tematów i komend: sekcja „Sterowanie baterią przez MQTT” w [README.pl.md](../README.pl.md). Opcja `ems.write: false` = sam odczyt.
 
 ## Zawartość katalogu
 
@@ -22,11 +22,13 @@ Dodatek **tylko czyta** — nie zapisuje żadnego rejestru. Do lokalnej zmiany t
 | --- | --- |
 | `hoymiles2mqtt.py` | most Modbus → MQTT, discovery, liczniki energii, pętla z ponawianiem |
 | `hoymiles_hit.py` | moduł Modbus: mapa rejestrów, `ModbusTCP`, `resolve_host` |
+| `hoymiles_ems.py` | zapis ustawień EMS: presety, walidacja, zapis FC16 + odczyt kontrolny; też CLI `hoymiles-ems` |
 | `hoymiles_forecast_ha.py` | prognoza PV: Open-Meteo + kalibracja na realnej produkcji; historia godzinowa w `/data` |
 | `tariff_g13.py` | strefy G13 (dni robocze, święta, lato/zima) i cena poboru brutto ze stawek w opcjach |
 | `config.yaml` | metadane i opcje dodatku HA |
 | `Dockerfile`, `build.yaml`, `run.sh` | obraz dodatku (obraz bazowy per architektura), jego start (pobiera dane Mosquitto z Supervisora) |
 | `hoymiles2mqtt.service` | alternatywa: unit systemd, gdy chcesz to uruchamiać na zwykłym Linuksie |
+| `Dockerfile.standalone` | obraz bez Home Assistant (patrz `docker-compose.yml` i `.env.example` w katalogu głównym) |
 
 ## Ważne, zanim zaczniesz
 
@@ -65,6 +67,12 @@ Dodatek liczy energię od momentu uruchomienia (falownik nie udostępnia licznik
    | `base_topic` | stan idzie na `hoymiles/state`, dostępność na `hoymiles/availability` |
    | `log_level` | `debug` wypisuje każdy odczyt; potem wróć do `info` |
    | `mqtt_override` | zostaw `enabled: false` — dane brokera przychodzą z Supervisora. Włącz tylko, gdy broker jest poza HA. |
+   | `ems.write` | `true` = wykonuj komendy z `<baza>/ems/set` i pokaż encje select/number; `false` = tylko odczyt ustawień |
+   | `ems.read_every` | co który cykl czytać ustawienia EMS (6 × 10 s = minuta; 0 = nigdy) |
+   | `ems.rated_power_w` | moc znamionowa falownika = 100 % rejestrów mocy (HIT-10L: 10000) |
+   | `ems.min_soc` | podłoga SOC dla presetów `normal` i `discharge` |
+   | `ems.charge_power_w` / `ems.discharge_power_w` | domyślna moc presetów `charge` / `discharge` |
+   | `ems.allow_any_register` | pozwól na surowy zapis poza 306–311 / 4300–4472 |
 
 4. Zakładka **Informacje**: włącz **Uruchamiaj przy starcie** i **Watchdog**, kliknij **Uruchom**.
 5. Zakładka **Dziennik** — powinno być:
@@ -206,7 +214,7 @@ w opcjach ustaw jednostkę **PLN/kWh**. Potem w tym samym oknie sieci:
 
 ## Alternatywa: zwykły Linux / Mac + systemd zamiast dodatku
 
-Most można uruchomić poza HAOS (dowolny Linux / macOS), skrypt działa samodzielnie:
+Najprościej Dockerem: `cp .env.example .env`, popraw broker i adres sticka, `docker compose up -d --build` (pliki w katalogu głównym repozytorium). Bez Dockera most też działa poza HAOS (dowolny Linux / macOS), skrypt jest samodzielny:
 
 ```
 pip3 install paho-mqtt            # jedyna zależność poza biblioteką standardową
@@ -265,7 +273,7 @@ docker run -d --name hoymiles2mqtt --restart unless-stopped --network host \
 
 A Home Assistant OS add-on that reads the **Hoymiles HIT-10L-G3** inverter through the **DTS-WL-G3** stick (Modbus TCP, port 502) and publishes the measurements to MQTT. Home Assistant creates the entities by itself (MQTT Discovery) — nothing goes into `configuration.yaml`.
 
-Talking to the inverter is done by `hoymiles_hit.py` (the same module as in [HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor)); `hoymiles2mqtt.py` flattens the result of `read_live()`, integrates power into kWh and sends it to the broker. The add-on **only reads** — it never writes a register. To change the battery mode locally, see `tools/hoymiles_ems.py` and section 6 of the repository README.
+Talking to the inverter is done by `hoymiles_hit.py` (the same module as in [HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor)); `hoymiles2mqtt.py` flattens the result of `read_live()`, integrates power into kWh and sends it to the broker. Since **1.2.0** the add-on also **controls the battery**: it executes commands from MQTT `hoymiles/ems/set` (mode, SOC thresholds, power) and creates a *select* "Tryb EMS" and *number* entities in HA. It is the stick's only client, so evcc, Node-RED or scripts control it through MQTT, not their own Modbus. Topics and commands: "Battery control over MQTT" in the [README](../README.md). `ems.write: false` = read-only.
 
 ```mermaid
 flowchart LR
@@ -284,11 +292,13 @@ flowchart LR
 | --- | --- |
 | `hoymiles2mqtt.py` | Modbus → MQTT bridge, discovery, energy counters, retry loop |
 | `hoymiles_hit.py` | Modbus module: register map, `ModbusTCP`, `resolve_host` |
+| `hoymiles_ems.py` | EMS writes: presets, validation, FC16 write + read-back; also the `hoymiles-ems` CLI |
 | `hoymiles_forecast_ha.py` | PV forecast: Open-Meteo + calibration on real production; hourly history in `/data` |
 | `tariff_g13.py` | G13 zones (working days, holidays, summer/winter) and gross import price from the rates in the options |
 | `config.yaml` | add-on metadata and options |
 | `Dockerfile`, `build.yaml`, `run.sh` | add-on image (base image per architecture) and start-up (gets the Mosquitto credentials from the Supervisor) |
 | `hoymiles2mqtt.service` | alternative: systemd unit for a plain Linux box |
+| `Dockerfile.standalone` | image without Home Assistant (see `docker-compose.yml` and `.env.example` in the repository root) |
 
 ### Before you start
 
@@ -321,6 +331,12 @@ The add-on counts energy from the moment it starts (the inverter doesn't expose 
    | `base_topic` | state goes to `hoymiles/state`, availability to `hoymiles/availability` |
    | `log_level` | `debug` prints every read; go back to `info` afterwards |
    | `mqtt_override` | leave `enabled: false` — broker credentials come from the Supervisor. Enable only for a broker outside HA. |
+   | `ems.write` | `true` = execute commands from `<base>/ems/set` and expose select/number entities; `false` = only read the settings |
+   | `ems.read_every` | read the EMS settings every N cycles (6 × 10 s = one minute; 0 = never) |
+   | `ems.rated_power_w` | inverter rated power = 100 % of the power registers (HIT-10L: 10000) |
+   | `ems.min_soc` | SOC floor for the `normal` and `discharge` presets |
+   | `ems.charge_power_w` / `ems.discharge_power_w` | default power of the `charge` / `discharge` presets |
+   | `ems.allow_any_register` | allow raw writes outside 306–311 / 4300–4472 |
 
 4. **Info** tab: enable **Start on boot** and **Watchdog**, click **Start**.
 5. **Log** tab — you should see (messages are in Polish):
@@ -424,7 +440,7 @@ Fixed charges (trade 25.61 + capacity 10.31 + subscription 4.56 + fixed transmis
 
 ### Alternative: plain Linux / Mac + systemd instead of the add-on
 
-The bridge runs outside HAOS too (any Linux / macOS), the script is standalone:
+Easiest with Docker: `cp .env.example .env`, set the broker and the stick address, `docker compose up -d --build` (files in the repository root). Without Docker the bridge runs outside HAOS too (any Linux / macOS), the script is standalone:
 
 ```
 pip3 install paho-mqtt            # the only dependency outside the standard library

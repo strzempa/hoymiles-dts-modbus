@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hoymiles-ems"
+version = "1.2.0"
+description = "Local read/write of Hoymiles HIT-G3 battery (EMS) settings over Modbus TCP (DTS-WL-G3 stick), no S-Miles cloud"
+readme = "pypi-README.md"
+license = { text = "MIT" }
+requires-python = ">=3.8"
+keywords = ["hoymiles", "modbus", "battery", "ems", "inverter", "home-assistant", "evcc"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Topic :: Home Automation",
+]
+
+[project.optional-dependencies]
+mqtt = ["paho-mqtt>=1.6"]
+
+[project.urls]
+Homepage = "https://github.com/strzempa/hoymiles-dts-modbus"
+
+[project.scripts]
+hoymiles-ems = "hoymiles_ems:main"
+
+[tool.setuptools]
+package-dir = { "" = "hoymiles2mqtt" }
+py-modules = ["hoymiles_ems"]

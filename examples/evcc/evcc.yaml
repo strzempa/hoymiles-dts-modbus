@@ -1,0 +1,77 @@
+# evcc + Hoymiles HIT (DTS-WL-G3 stick) through hoymiles2mqtt  — EN / PL below
+#
+# EN: evcc does NOT talk Modbus to the stick (the stick serves one client and hoymiles2mqtt
+#     already owns it). evcc reads <base>/state and controls the battery through <base>/ems/set.
+#     Requires hoymiles2mqtt >= 1.2.0 with EMS write enabled (default). Adjust the broker,
+#     the topic base ("hoymiles") and the battery capacity.
+# PL: evcc NIE łączy się ze stickiem po Modbus (stick obsługuje jednego klienta, a ma go już
+#     hoymiles2mqtt). evcc czyta <base>/state i steruje baterią przez <base>/ems/set.
+#     Wymaga hoymiles2mqtt >= 1.2.0 z włączonym zapisem EMS (domyślnie). Popraw broker,
+#     temat bazowy („hoymiles”) i pojemność baterii.
+#
+# Check / sprawdzenie:  evcc meter      and      evcc meter verifybatterymodes
+
+mqtt:
+  broker: 192.168.1.10:1883
+  # user: ...
+  # password: ...
+
+meters:
+  - name: grid
+    type: custom
+    power:                       # evcc: + import / - export; hoymiles2mqtt: + export -> invert
+      source: mqtt
+      topic: hoymiles/state
+      jq: .grid_power * -1
+      timeout: 60s
+  - name: pv
+    type: custom
+    power:
+      source: mqtt
+      topic: hoymiles/state
+      jq: .pv_power
+      timeout: 60s
+  - name: battery
+    type: custom
+    capacity: 16                 # kWh
+    power:                       # evcc: + discharge / - charge (same as hoymiles2mqtt)
+      source: mqtt
+      topic: hoymiles/state
+      jq: .battery_power
+      timeout: 60s
+    soc:
+      source: mqtt
+      topic: hoymiles/state
+      jq: .battery_soc
+      timeout: 60s
+    batterymode:                 # 1 normal, 2 hold (no discharge), 3 charge from the grid
+      source: switch
+      switch:
+        - case: 1
+          set:
+            source: mqtt
+            topic: hoymiles/ems/set
+            payload: normal      # self-use, floor = EMS min_soc of the add-on
+        - case: 2
+          set:
+            source: mqtt
+            topic: hoymiles/ems/set
+            payload: hold        # self-use with the floor at the current SOC
+        - case: 3
+          set:
+            source: mqtt
+            topic: hoymiles/ems/set
+            payload: charge      # grid charge to 100 % at the add-on's charge_power_w
+        # evcc versions with batterymode 5 (discharge to the grid):
+        # - case: 5
+        #   set:
+        #     source: mqtt
+        #     topic: hoymiles/ems/set
+        #     payload: discharge
+
+site:
+  title: Home
+  meters:
+    grid: grid
+    pv: [pv]
+    battery: [battery]

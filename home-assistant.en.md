@@ -9,9 +9,8 @@ The architecture used here:
 ```mermaid
 flowchart LR
     INV["HIT inverter"] --- STICK["DTS-WL-G3 stick"]
-    STICK -->|"Modbus TCP :502 (read)"| ADDON["hoymiles2mqtt add-on (Python)"]
-    ADDON -->|"MQTT (Mosquitto)"| HA["Home Assistant (MQTT Discovery)"]
-    HA -.->|"optional: FC16 write (tools/hoymiles_ems.py)"| STICK
+    STICK <-->|"Modbus TCP :502 (read + FC16 write)"| ADDON["hoymiles2mqtt add-on (Python)"]
+    ADDON <-->|"MQTT (Mosquitto): state ↑ · ems/set ↓"| HA["Home Assistant (MQTT Discovery)"]
 ```
 
 The add-on is a local HAOS add-on: every 10 s it reads the vendor block (map in [`README.md`](README.md)), flattens the result to JSON, publishes it to MQTT and announces the entities via **MQTT Discovery** — nothing goes into `configuration.yaml`. The reading logic lives in `hoymiles_hit.py` from [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor).
@@ -68,7 +67,7 @@ Full add-on documentation: [`hoymiles2mqtt/DOCS.md`](hoymiles2mqtt/DOCS.md#engli
 | battery power | 0x00C1 | **+ = discharging, − = charging**; split into `charging` and `discharging` |
 | SOC | 0x009F | % |
 | phase voltages / currents, temperatures | README sections 3.2–3.4, SunSpec 701 | as diagnostic entities |
-| EMS mode and settings | FC03 306–311, 4300–4306 | read with `tools/hoymiles_ems.py read` (README section 6) |
+| EMS mode and settings | FC03 306–311, 4300–4307 | select "Tryb EMS" + number entities from the add-on (≥ 1.2.0), `hoymiles/ems/state` |
 
 **Read currents as `s16`** — otherwise small negative currents show up as ~655 A.
 
@@ -118,26 +117,28 @@ These are the `hoymiles2mqtt` entity ids — if you renamed entities, use yours.
 
 ## 7. Controlling the battery locally (optional)
 
-Since 12.2026 the EMS settings can be **written** locally (README section 6). A typical setup in Home Assistant:
+Since 12.2026 the EMS settings can be **written** locally (README section 6), and since add-on 1.2.0 without any extra tool: change the **select "Tryb EMS"** / **number** entities, or publish to `hoymiles/ems/set` (README, "Battery control over MQTT"). A typical setup:
 
 ```mermaid
 flowchart LR
     PRICE["tariff zone / market price"] --> DEC{"what now?"}
     SOC["battery SOC"] --> DEC
     FC["PV forecast"] --> DEC
-    DEC -->|cheap| CH["4303 = target, 4304 = power, 4300 = 4"]
-    DEC -->|expensive| DIS["4305 = stop SOC, 4306 = power, 4300 = 5"]
-    DEC -->|normal| SU["4301 = min SOC, 4300 = 0"]
-    CH & DIS & SU --> WR["shell_command → tools/hoymiles_ems.py write …"]
-    WR --> RB["read-back + notification on error"]
+    DEC -->|cheap| CH["charge: 4303 target, 4304 power, 4300 = 4"]
+    DEC -->|expensive| DIS["discharge: 4305 stop SOC, 4306 power, 4300 = 5"]
+    DEC -->|keep for later| HO["hold: 4301 = SOC now, 4300 = 0"]
+    DEC -->|normal| SU["normal: 4301 = min SOC, 4300 = 0"]
+    CH & DIS & HO & SU --> WR["mqtt.publish → hoymiles/ems/set"]
+    WR --> RB["add-on writes + reads back → hoymiles/ems/result"]
 ```
 
-- Call `tools/hoymiles_ems.py` from a `shell_command`, write only on changes (a few times a day), always read back.
-- Keep S-Miles as a fallback: if the stick stops answering, switch modes from the app.
+- Ready-made package: [`examples/home-assistant/hoymiles_ems_schedule.yaml`](examples/home-assistant/hoymiles_ems_schedule.yaml) — charge / hold / sell windows set in the UI, the command is sent only when the target changes, a watchdog re-sends it and notifies you when the inverter reports something else or a command fails.
+- Send commands only on changes (a few times a day) — writes may go to flash.
+- Do **not** call a second Modbus tool (`shell_command` with direct Modbus) while the add-on runs — the stick serves one client; use MQTT.
 
 ## 8. Good practice
 
-- **One Modbus client.** The add-on in HA = the only reader (a writer must retry if it collides).
+- **One Modbus client.** The add-on = the only reader and writer; everything else goes through MQTT.
 - **Drop suspicious samples** (500 V grid, 24 Hz, 655 A current) instead of publishing them.
 - Compare with S-Miles **in the same minute** and with a large known load.
 - Exclude "noisy" entities (e.g. instantaneous PV→AC efficiency) from the recorder — many writes, little value.

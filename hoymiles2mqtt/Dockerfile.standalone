@@ -1,0 +1,23 @@
+# hoymiles2mqtt without Home Assistant: plain Docker / Podman / docker compose.
+# Same code as the add-on; configuration via environment variables (see ../.env.example).
+#   docker build -f Dockerfile.standalone -t hoymiles2mqtt .
+#   docker run -d --network host --env-file ../.env -v hoymiles2mqtt-data:/data hoymiles2mqtt
+FROM python:3.12-alpine
+
+# iproute2 / iputils: `ip neigh` and ping used to find the stick again after a DHCP change;
+# tzdata: G13 zones and the hourly history are computed in local time.
+RUN apk add --no-cache iproute2 iputils tzdata \
+    && pip install --no-cache-dir "paho-mqtt>=1.6"
+
+WORKDIR /app
+COPY hoymiles_hit.py hoymiles2mqtt.py hoymiles_ems.py hoymiles_forecast_ha.py tariff_g13.py /app/
+
+ENV TZ=Europe/Warsaw \
+    STATE_FILE=/data/hoymiles2mqtt_energy.json \
+    HISTORY_FILE=/data/hoymiles2mqtt_hours.json \
+    FORECAST_CACHE=/data/open-meteo-cache.json \
+    FORECAST_ENABLED=false \
+    PYTHONUNBUFFERED=1
+VOLUME /data
+
+CMD ["python3", "/app/hoymiles2mqtt.py"]

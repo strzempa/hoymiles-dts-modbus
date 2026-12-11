@@ -1,0 +1,23 @@
+# hoymiles2mqtt as a standalone container (no Home Assistant needed).
+#   cp .env.example .env   # then edit .env
+#   docker compose up -d --build
+# Add the commented `mosquitto` service if you have no MQTT broker yet.
+services:
+  hoymiles2mqtt:
+    build:
+      context: ./hoymiles2mqtt
+      dockerfile: Dockerfile.standalone
+    # image: ghcr.io/strzempa/hoymiles2mqtt:latest   # prebuilt image, when published
+    container_name: hoymiles2mqtt
+    restart: unless-stopped
+    # host network: the stick is found again by ARP / subnet scan when its DHCP address changes
+    network_mode: host
+    env_file: .env
+    volumes:
+      - ./data:/data
+
+#  mosquitto:
+#    image: eclipse-mosquitto:2
+#    restart: unless-stopped
+#    ports: ["1883:1883"]
+#    command: mosquitto -c /mosquitto-no-auth.conf
