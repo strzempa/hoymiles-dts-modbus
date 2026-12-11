@@ -1,0 +1,3 @@
+[console_scripts]
+hoymiles-ems = hoymiles_ems:main
+hoymiles-mcp = hoymiles_mcp:main
