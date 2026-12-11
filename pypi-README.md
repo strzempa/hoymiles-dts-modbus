@@ -12,3 +12,7 @@ hoymiles-ems --mqtt 192.0.2.5 set hold          # through a running hoymiles2mqt
 
 Presets: `normal` (self-use), `hold` (no discharge), `charge` (from the grid), `discharge` (to the grid).
 Register map and the MQTT control API: https://github.com/strzempa/hoymiles-dts-modbus
+
+**MCP server:** `hoymiles-mcp` (extra `[mcp]`) gives AI assistants (Claude Desktop, Claude Code, any MCP client) read access
+to your MQTT broker and whitelisted commands (`MQTT_MCP_PUBLISH_ALLOW`, default `hoymiles/ems/set`). Config: env `MQTT_HOST`,
+`MQTT_PORT`, `MQTT_USER`, `MQTT_PASSWORD`.

@@ -28,6 +28,7 @@ Mapa rejestrów hybrydy **Hoymiles HIT-10L-G3** czytanej lokalnie po **Modbus TC
 - [`hoymiles2mqtt/`](hoymiles2mqtt) — **dodatek Home Assistant**: odczyt + sterowanie baterią przez MQTT (instalacja niżej),
 - [`docker-compose.yml`](docker-compose.yml) + [`.env.example`](.env.example) — ten sam most **bez Home Assistant**,
 - [`hoymiles2mqtt/hoymiles_ems.py`](hoymiles2mqtt/hoymiles_ems.py) — odczyt / **zapis** ustawień EMS: CLI `hoymiles-ems` (pip) i biblioteka Pythona (sekcja 6),
+- [`hoymiles2mqtt/hoymiles_mcp.py`](hoymiles2mqtt/hoymiles_mcp.py) — serwer MCP dla MQTT: asystenci AI czytają broker i sterują baterią (`hoymiles-mcp`),
 - [`examples/evcc/evcc.yaml`](examples/evcc/evcc.yaml) — evcc: sieć, PV, bateria i sterowanie baterią przez MQTT,
 - [`examples/home-assistant/hoymiles_ems_schedule.yaml`](examples/home-assistant/hoymiles_ems_schedule.yaml) — paczka HA: okna ładowania / trzymania / sprzedaży robione przez HA, ze strażnikiem.
 
@@ -225,6 +226,31 @@ ems.apply(st, ems.build_changes({"preset": "discharge", "soc": 40, "power_w": 40
 ```
 
 **evcc:** [`examples/evcc/evcc.yaml`](examples/evcc/evcc.yaml) — liczniki sieci, PV i baterii z `hoymiles/state` oraz `batterymode` (normal / hold / charge, opcjonalnie discharge) przez `hoymiles/ems/set`. evcc nie otwiera własnego połączenia Modbus.
+
+**Asystenci AI (MCP):** `hoymiles-mcp` to mały serwer [MCP](https://modelcontextprotocol.io) dla brokera MQTT — Claude Desktop, Claude Code albo dowolny klient MCP czyta falownik (i każdy inny most na brokerze) i zmienia tryb baterii, bez Home Assistant po drodze. Narzędzia: `mqtt_topics`, `mqtt_read`, `mqtt_publish` (tylko na tematy z `MQTT_MCP_PUBLISH_ALLOW`, domyślnie `hoymiles/ems/set`), `hoymiles_status`, `hoymiles_set`. Jedyna zależność: `paho-mqtt`.
+
+```bash
+pip install "hoymiles-ems[mcp] @ git+https://github.com/strzempa/hoymiles-dts-modbus"
+which hoymiles-mcp        # pełna ścieżka do konfiguracji niżej
+```
+
+```json
+{
+  "mcpServers": {
+    "hoymiles-mqtt": {
+      "command": "/pelna/sciezka/do/hoymiles-mcp",
+      "env": {
+        "MQTT_HOST": "192.168.1.10",
+        "MQTT_USER": "mcp",
+        "MQTT_PASSWORD": "twoje-haslo-mqtt",
+        "MQTT_MCP_PUBLISH_ALLOW": "hoymiles/ems/set"
+      }
+    }
+  }
+}
+```
+
+Dodaj to do `claude_desktop_config.json` (Claude Desktop → Ustawienia → Developer → Edit config) albo przez `claude mcp add`. Pusty `MQTT_MCP_PUBLISH_ALLOW` = asystent tylko czyta; kolejne filtry (po przecinku) pozwolą mu sterować innymi mostami.
 
 **Harmonogram w Home Assistant bez własnego kodu:** [`examples/home-assistant/hoymiles_ems_schedule.yaml`](examples/home-assistant/hoymiles_ems_schedule.yaml) — podejście, którego sami używamy: HA przełącza o ustawionych godzinach między zużyciem własnym, ładowaniem z sieci, trzymaniem i sprzedażą (falownik nie potrzebuje własnego programu TOU), a strażnik ponawia komendę i powiadamia, gdy falownik pokazuje co innego.
 
@@ -506,7 +532,7 @@ Narzędzie: [`hoymiles_ems.py`](hoymiles2mqtt/hoymiles_ems.py) — CLI `hoymiles
 
 ## Historia zmian
 
-- **11.12.2026 (1.2.0):** sterowanie baterią przez MQTT w hoymiles2mqtt (`hoymiles/ems/set|state|result`, encje select/number w HA), samodzielny obraz Docker i compose, CLI z pip `hoymiles-ems`, przykład evcc, paczka harmonogramu HA; diagramy pokazują architekturę z jednym klientem.
+- **11.12.2026 (1.2.0):** sterowanie baterią przez MQTT w hoymiles2mqtt (`hoymiles/ems/set|state|result`, encje select/number w HA), samodzielny obraz Docker i compose, CLI z pip `hoymiles-ems`, serwer MCP `hoymiles-mcp` dla asystentów AI, przykład evcc, paczka harmonogramu HA; diagramy pokazują architekturę z jednym klientem.
 - **11.12.2026:** sekcja 6 — rejestry holding z ustawieniami EMS; zapis lokalny (tryb 0/4/5, 4303–4306) sprawdzony na prawdziwym HIT-10L-G3 i potwierdzony w S-Miles; `tools/hoymiles_ems.py`.
 - **27.11.2026:** repozytorium jest repozytorium dodatków Home Assistant (`hoymiles2mqtt` 1.1.6, tylko odczyt); README po angielsku i po polsku.
 - **17.10.2026:** pierwsza wersja repo: mapa z `hoymiles_hit.py` (HoymilesMonitor) i dodatku `hoymiles2mqtt` 1.1.3; statystyki całego bloku 0x0000–0x00FF z ≈ 35 tys. zrzutów (14.08–24.09.2026) → tabele kandydatów ❓.
