@@ -5,11 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hoymiles-ems"
 version = "1.2.0"
-description = "Local read/write of Hoymiles HIT-G3 battery (EMS) settings over Modbus TCP (DTS-WL-G3 stick), no S-Miles cloud"
+description = "Local read/write of Hoymiles HIT-G3 battery (EMS) settings over Modbus TCP (DTS-WL-G3 stick), no S-Miles cloud; MCP server for MQTT"
 readme = "pypi-README.md"
 license = { text = "MIT" }
 requires-python = ">=3.8"
-keywords = ["hoymiles", "modbus", "battery", "ems", "inverter", "home-assistant", "evcc"]
+keywords = ["hoymiles", "modbus", "battery", "ems", "inverter", "home-assistant", "evcc", "mqtt", "mcp"]
 classifiers = [
   "Programming Language :: Python :: 3",
   "License :: OSI Approved :: MIT License",
@@ -18,13 +18,15 @@ classifiers = [
 
 [project.optional-dependencies]
 mqtt = ["paho-mqtt>=1.6"]
+mcp = ["paho-mqtt>=1.6"]
 
 [project.urls]
 Homepage = "https://github.com/strzempa/hoymiles-dts-modbus"
 
 [project.scripts]
 hoymiles-ems = "hoymiles_ems:main"
+hoymiles-mcp = "hoymiles_mcp:main"
 
 [tool.setuptools]
 package-dir = { "" = "hoymiles2mqtt" }
-py-modules = ["hoymiles_ems"]
+py-modules = ["hoymiles_ems", "hoymiles_mcp"]
