@@ -705,13 +705,16 @@ def run(args):
                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
         try:
             cmd = ems.parse_command(payload)
+            if cmd.get("source"):
+                res["source"] = str(cmd["source"])[:40]  # kto wysłał (np. ha-plan, mcp) -- tylko do historii
             if str(cmd.get("preset", "")).lower() in ("hold", "2") and cmd.get("soc") is None:
                 cmd["soc"] = last_soc[0]
             changes = ems.build_changes(cmd, None, args.rated_w, args.min_soc,
                                         args.charge_power_w, args.discharge_power_w)
             log.info("EMS: komenda %s -> %s", res["request"], changes)
             r = ems.apply(stick, changes, allow_any=args.ems_allow_any)
-            res.update(ok=r["ok"], written=r["written"], mismatch=r["mismatch"])
+            res.update(ok=r["ok"], written=r["written"], mismatch=r["mismatch"],
+                       before={k: r["before"].get(int(k)) for k in r["written"]})
             if not r["ok"]:
                 res["error"] = "odczyt kontrolny niezgodny / read-back mismatch: %s" % r["mismatch"]
                 log.error("EMS: %s", res["error"])

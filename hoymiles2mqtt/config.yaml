@@ -1,5 +1,5 @@
 name: Hoymiles HIT to MQTT
-version: "1.2.0"
+version: "1.2.1"
 slug: hoymiles2mqtt
 url: https://github.com/strzempa/hoymiles-dts-modbus
 description: Hoymiles HIT inverter (e.g. HIT-10L-G3) over Modbus TCP (DTS-WL-G3 stick) to MQTT with Home Assistant discovery and local battery control (EMS mode, SOC, power) over MQTT; PV forecast and G13 zones. / Falownik Hoymiles HIT przez Modbus TCP (stick DTS-WL-G3) do MQTT z auto-discovery i lokalnym sterowaniem baterią (tryb EMS, SOC, moc) przez MQTT; prognoza PV i strefy G13.
