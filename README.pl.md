@@ -13,7 +13,7 @@
 > - **pomiaru sieci** (import / eksport na przyłączu) — w bloku nie znalazłem rejestru wymiany z siecią,
 > - **temperatur** baterii / radiatora / BMS (kandydaci 0x0024, 0x0067–0x0069, 0x0071–0x0073),
 > - znaczenia **0x0060, 0x00A2, 0x00A4, 0x0079–0x007B, 0x00E8–0x00F0** i słów stanu **0x0005, 0x0019, 0x0025, 0x00F2–0x00F4**,
-> - pozostałych **rejestrów holding** (sekcja 6): kodu, który S-Miles zapisuje do 4300 dla trybu TOU, oraz działania 4301 / 4302,
+> - pozostałych **rejestrów holding** (sekcja 6): gdzie zapisany jest zarezerwowany SOC trybu TOU oraz rejestrów styków bezpotencjałowych,
 > - oficjalnej albo nieoficjalnej **dokumentacji Modbus** Hoymiles dla HIT / HYS / HAS i sticka DTS-WL-G3 / DTS-Ultra.
 >
 > **Jak się odezwać:** załóż [Issue](../../issues) albo napisz na moim profilu GitHub [@strzempa](https://github.com/strzempa). Mile widziane zrzuty z S-Miles z dokładnym czasem, numery rejestrów i wartości, nawet „chyba”.
@@ -26,13 +26,138 @@
 - [`hoymiles2mqtt/`](hoymiles2mqtt) — **dodatek Home Assistant** (instalacja niżej, tylko odczyt),
 - [`tools/hoymiles_ems.py`](tools/hoymiles_ems.py) — odczyt i **zapis** ustawień EMS (tryb, progi SOC, moce) lokalnie, bez S-Miles (sekcja 6).
 
+## Jak to działa — diagramy
+
+### Co z czym rozmawia
+
+Stick DTS-WL-G3 to jedyna brama do falownika. Rozmawia z chmurą Hoymiles (S-Miles) **i** odpowiada na Modbus TCP w sieci lokalnej — obie drogi widzą i zmieniają te same rejestry.
+
+```mermaid
+flowchart LR
+    subgraph HOME["🏠 Sieć lokalna"]
+        INV["⚡ Falownik HIT-10L-G3<br/>+ bateria"]
+        STICK["📡 Stick DTS-WL-G3<br/>Modbus TCP :502"]
+        ADDON["🧩 Dodatek hoymiles2mqtt<br/>(odczyt co 10 s)"]
+        TOOL["🛠️ tools/hoymiles_ems.py<br/>albo automatyzacja HA"]
+        MQTT[("📨 Broker MQTT<br/>Mosquitto")]
+        HA["🏡 Home Assistant<br/>encje · Energia · automatyzacje"]
+    end
+    subgraph CLOUD["☁️ Chmura Hoymiles"]
+        SMILES["S-Miles Cloud"]
+        APP["📱 Aplikacja S-Miles"]
+    end
+
+    INV <-->|szyna wewnętrzna| STICK
+    STICK <-->|"telemetria ↑ / ustawienia ↓"| SMILES
+    SMILES <--> APP
+    ADDON -->|"odczyt FC03 / FC04"| STICK
+    STICK -->|rejestry| ADDON
+    ADDON -->|"JSON stanu + discovery"| MQTT
+    MQTT --> HA
+    HA -->|"uruchamia"| TOOL
+    TOOL -->|"zapis FC16 (tryb EMS, SOC, moc)"| STICK
+    TOOL -->|"odczyt kontrolny FC03"| STICK
+```
+
+### Wszystkie możliwe kierunki komunikacji
+
+| Skąd → dokąd | Droga | Co płynie | Stan |
+|---|---|---|---|
+| Falownik → Home Assistant | stick → Modbus TCP (FC03 SunSpec, FC04 blok producenta) → dodatek → MQTT | PV, AC, fazy, zużycie domu, bateria, SOC, temperatury (ustawienia EMS: `tools/hoymiles_ems.py read`) | ✅ co 10 s |
+| Home Assistant → falownik | automatyzacja / `tools/hoymiles_ems.py` → Modbus TCP FC16 → stick | tryb EMS (zużycie własne / ładowanie z sieci / rozładowanie do sieci), docelowy SOC, moc ładowania/rozładowania | ✅ sprawdzone 12.2026 |
+| Aplikacja S-Miles → falownik | aplikacja → chmura → stick | tryb, okna TOU, parametry baterii | ✅ (droga producenta) |
+| Zmiana w S-Miles → Home Assistant | chmura zapisuje rejestry → widać lokalnie (np. 4300 = 7 dla TOU) | aktualny tryb ustawiony w aplikacji | ✅ |
+| Zmiana z Home Assistant → aplikacja S-Miles | zapis lokalny → falownik → telemetria sticka → chmura | aplikacja pokazuje „wymuszenie ładowania / rozładowania” | ✅ |
+| Falownik → chmura | stick → chmura (lokalny dostęp tego nie zmienia) | telemetria dla aplikacji S-Miles | ✅ |
+
+### Odczyt (co 10 s)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as hoymiles2mqtt
+    participant S as Stick DTS :502
+    participant I as Falownik
+    participant M as MQTT / Home Assistant
+    loop co 10 s
+        A->>S: połączenie + FC04 0x0000 ×100
+        S->>I: odczyt wewnętrzny
+        I-->>S: wartości
+        S-->>A: 200 bajtów, potem stick zamyka gniazdo
+        A->>S: nowe połączenie + FC04 0x0064 ×94
+        S-->>A: 188 bajtów, gniazdo zamknięte
+        Note over A: sprawdź id transakcji, kod funkcji i długość<br/>przy niezgodności odrzuć próbkę
+        A->>M: hoymiles/state (płaski JSON) → encje
+    end
+    Note over A,S: ustawienia EMS (FC03 306–311, 4300–4306): odczyt przez tools/hoymiles_ems.py read
+```
+
+### Zapis (zmiana trybu baterii lokalnie)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant H as Automatyzacja HA / hoymiles_ems.py
+    participant S as Stick DTS :502
+    participant I as Falownik + bateria
+    participant C as Chmura / aplikacja S-Miles
+    H->>S: odczyt FC03 306–311, 4300–4306 (kopia / „przed”)
+    H->>S: FC16 4303 = docelowy SOC
+    H->>S: FC16 4304 = moc ładowania (300 = 3 kW)
+    H->>S: FC16 4300 = 4 (ładowanie z sieci) — tryb zawsze na końcu
+    S->>I: nowe ustawienia
+    I-->>I: w kilka sekund ładuje z sieci
+    H->>S: odczyt kontrolny FC03 — potwierdzenie wartości
+    I-->>S: stan
+    S-->>C: telemetria
+    C-->>C: aplikacja pokazuje „wymuszenie ładowania”
+    Note over I: zatrzymuje się sam, gdy SOC > 4303
+    H->>S: FC16 4300 = 0 (powrót do zużycia własnego)
+```
+
+### Tryby EMS, które można ustawić (rejestr 4300)
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    SelfUse: 0 · Zużycie własne<br/>bateria idzie za domem<br/>nie schodzi poniżej 4301
+    GridCharge: 4 · Ładowanie z sieci<br/>do 4303 z mocą 4304
+    GridDischarge: 5 · Rozładowanie do sieci<br/>do 4305 z mocą 4306
+    TOU: 7 · TOU<br/>okna ustawione w S-Miles
+    [*] --> SelfUse
+    SelfUse --> GridCharge: tania strefa / niska cena
+    GridCharge --> SelfUse: cel osiągnięty / koniec okna
+    SelfUse --> GridDischarge: droga godzina / wysoka cena
+    GridDischarge --> SelfUse: SOC końca / koniec okna
+    SelfUse --> TOU: ustawione w aplikacji S-Miles
+    TOU --> SelfUse: zapis lokalny 4300 = 0
+```
+
+### Co można z tym zbudować
+
+```mermaid
+flowchart TB
+    R["Odczyt lokalny<br/>(dodatek)"] --> E["Panel Energia<br/>PV · sieć · bateria · dom"]
+    R --> F["Prognoza PV<br/>(Open-Meteo, kalibrowana)"]
+    R --> T["Koszt wg taryfy<br/>(np. strefy G13, cena RCE)"]
+    R --> P["Karty przepływu mocy<br/>na żywo"]
+    W["Zapis lokalny<br/>(FC16)"] --> C1["Ładowanie z sieci<br/>w taniej strefie"]
+    W --> C2["Sprzedaż z baterii<br/>w drogich godzinach"]
+    W --> C3["Trzymanie energii na wieczór<br/>(podnieś 4301)"]
+    W --> C4["Ograniczenie mocy ładowania<br/>przy przeciążonej fazie"]
+    R --> O["Własny optymalizator<br/>(ceny + prognoza + SOC)"]
+    O --> W
+```
+
+---
+
 ## Instalacja dodatku w Home Assistant
 
 [![Dodaj repozytorium do Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fstrzempa%2Fhoymiles-dts-modbus)
 
 1. **Ustawienia → Dodatki → Sklep → ⋮ → Repozytoria** → dodaj `https://github.com/strzempa/hoymiles-dts-modbus`.
 2. Zainstaluj **Hoymiles HIT to MQTT**, zostaw `host: auto` (albo wpisz IP sticka) i uruchom. Potrzebny dodatek **Mosquitto broker**.
-3. Szczegóły: [`hoymiles2mqtt/DOCS.md`](hoymiles2mqtt/DOCS.md).
+3. Szczegóły: [`hoymiles2mqtt/DOCS.md`](hoymiles2mqtt/DOCS.md#polski).
 
 Kod, z którego pochodzi ta mapa (klient Modbus, odczyt, logger, monitor na macOS/Linux): [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor) — plik `hoymiles_hit.py`. To obserwacje z jednej instalacji, a nie dokumentacja producenta. Stan na **17.10.2026** (dodatek: 1.1.6, 27.11.2026).
 
@@ -232,7 +357,7 @@ Jak ustalono moc baterii: zrzut całego bloku przez zachód słońca. 0x00C1 śl
 - Rozszyfrować słowa stanu 0x0005, 0x0019, 0x0025, 0x00F2–0x00F4 (zmiana trybu w S-Miles i obserwacja bloku).
 - Sprawdzić, czy istnieją rejestry poza 0x00FF i inne przestrzenie (FC 0x03 poniżej 40000).
 - ~~Ustalić, czy tryb pracy i parametry baterii są widoczne lokalnie~~ — tak, i da się je zapisać (sekcja 6).
-- Potwierdzić działanie 4301 (min. SOC w zużyciu własnym) i 4302 (SOC zapasu); znaleźć wartość 4300, której S-Miles używa dla TOU.
+- Znaleźć zarezerwowany SOC trybu TOU i rejestry styków bezpotencjałowych (sekcja 6.1).
 
 ---
 
@@ -248,8 +373,8 @@ Ustawienia zmieniane przez S-Miles (tryb pracy, progi SOC, moc ładowania/rozła
 | 308 / 309 | SOC maks. / min. | % | — |
 | 310 | moc ładowania z sieci przy niskim SOC | W | — |
 | 311 | SOC, od którego startuje ładowanie z sieci przy niskim SOC | % | — |
-| **4300** | **tryb EMS**: 0 zużycie własne, 3 off-grid, 4 ładowanie z sieci, 5 rozładowanie do sieci (TOU z S-Miles ma własny kod) | enum | ✅ 0, 4, 5 |
-| 4301 | minimalny SOC w zużyciu własnym | % | 🟡 zapis działa, zachowanie w weryfikacji |
+| **4300** | **tryb EMS**: 0 zużycie własne, 1 ekonomiczny, 2 awaryjny, 3 wyspowy, 4 ładowanie z sieci, 5 rozładowanie do sieci, 6 peak shaving, 7 TOU, 8 AI — szczegóły w 6.1 | enum | ✅ wszystkie poza 3 |
+| 4301 | minimalny SOC w zużyciu własnym (bateria przestaje się rozładowywać na tym poziomie) | % | ✅ |
 | 4302 | SOC zapasu (backup) | % | — |
 | **4303** | ładowanie z sieci: docelowy SOC (stop po przekroczeniu) | % | ✅ |
 | **4304** | moc ładowania z sieci | ×0,1 % z 10 kW (300 = 3,0 kW) | ✅ |
@@ -266,6 +391,34 @@ Obserwacje:
 - Kolejność: najpierw progi, tryb (4300) na końcu. Po zapisie odczyt kontrolny.
 - Zapis może trafiać do pamięci flash — nie zapisywać co kilka sekund. Kilka zmian dziennie to tyle, ile robi S-Miles.
 - Przy niskim SOC (20–22 %) SOC z BMS zmienia się skokami (~5 min na 1 % przy 3 kW) — do testów nie używać celów 1 % przy minimum.
+
+### 6.1. Wszystkie ustawienia z panelu web S-Miles — zmapowane (12.2026)
+
+Każde ustawienie niżej zostało zapisane lokalnie przez Modbus (FC16) i sprawdzone w panelu web S-Miles (Ustawienia → Ustawienia akumulatora), a potem przywrócone. Panel pokazuje to, co raportuje falownik, więc zmiana lokalna pojawia się tam w kilka sekund.
+
+**4300 — tryb pracy** (kod w API S-Miles = rejestr + 1):
+
+| 4300 | Panel S-Miles | Parametry (rejestry) | Sprawdzone |
+|---|---|---|---|
+| 0 | Tryb zużycia własnego | 4301 zarezerwowany SOC (min. SOC) | ✅ |
+| 1 | Tryb ekonomiczny | 4307 zarezerwowany SOC; 4308 liczba planów stawek; 4309–4312 zakres dat (miesiąc, dzień → miesiąc, dzień); w planie: maska dni (bit 0 = pon … bit 6 = nd, 31 = pon–pt, 96 = sob–nd), okno szczytu (h, m → h, m), ceny, okno doliny, ceny — pierwszy plan od 4313 | ✅ tryb, 4307 |
+| 2 | Tryb awaryjny | 4302 SOC zapasu | ✅ |
+| 3 | Tryb wyspowy | — | ⚠️ celowo nie testowany |
+| 4 | Tryb wymuszenia ładowania | 4303 docelowy SOC, 4304 maks. moc ×0,1 % | ✅ |
+| 5 | Tryb wymuszenia rozładowania | 4305 SOC końca, 4306 maks. moc ×0,1 % | ✅ |
+| 6 | Tryb peak shaving | 4445 podstawowy SOC, 4446 zarezerwowany SOC, 4447 szczytowa moc licznika (W) | ✅ 4446, 4447 |
+| 7 | Tryb czasu użycia (TOU) | 4448 liczba okresów; 12 rejestrów na okres od 4449: ładowanie od (h, m), do (h, m), moc ładowania %, SOC zatrzymania ładowania, rozładowanie od (h, m), do (h, m), moc rozładowania %, SOC zatrzymania rozładowania | ✅ 4454 (SOC zatrzymania ładowania okresu 1) |
+| 8 | Tryb AI (plan z chmury S-Miles) | — | ✅ tryb |
+
+Pozostałe rejestry:
+
+- **306** maks. moc ładowania baterii ×0,1 % — zapis i odczyt ✅ (niewidoczne w panelu użytkownika; zwykle ustawia serwis Hoymiles).
+- „Zarezerwowany SOC” trybu TOU z panelu **nie** jest w 4445–4472 — jeszcze nieznaleziony.
+- **Styki bezpotencjałowe** (alarm / sterowanie obciążeniem / generator): 323 = 1, 324 = 0 wyglądają na powiązane, ale zapis 324 = 1 nie zmienił panelu — niezmapowane.
+- **250–349** to parametry kodu sieci i zabezpieczeń (np. 259 limit eksportu) — celowo nieruszane.
+- Akcje panelu bez lokalnego odpowiednika: włącz / wyłącz / restart falownika, aktualizacja firmware. Na co dzień niepotrzebne.
+
+**Wniosek:** wszystko, co panel użytkownika pozwala zmienić w baterii, da się zrobić lokalnie — chmura jest potrzebna tylko do firmware i dostępu zdalnego.
 
 Narzędzie: [`tools/hoymiles_ems.py`](tools/hoymiles_ems.py) — `read`, `backup PLIK`, `write REJ=WART …`, `restore PLIK` (tylko biblioteka standardowa, lista dozwolonych rejestrów i zakresów, odczyt kontrolny). **Przed pierwszym zapisem zrób kopię i ustaw własne granice bezpieczeństwa.**
 

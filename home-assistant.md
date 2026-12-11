@@ -1,14 +1,17 @@
+🇬🇧 [English](home-assistant.en.md) | 🇵🇱 **Polski**
+
 # Hoymiles HIT w Home Assistant — krok po kroku
 
 Jak wpiąć falownik **Hoymiles HIT** (przez stick DTS-WL-G3, Modbus TCP) do Home Assistant tak, żeby działał panel **Energia**, karty przepływu mocy i automatyzacje — bez chmury Hoymiles.
 
 Architektura użyta u mnie:
 
-```
-falownik HIT ── stick DTS-WL-G3 ──(Modbus TCP :502)──▶ dodatek „hoymiles2mqtt” (Python)
-                                                         │  MQTT (Mosquitto)
-                                                         ▼
-                                              Home Assistant (MQTT Discovery)
+```mermaid
+flowchart LR
+    INV["Falownik HIT"] --- STICK["Stick DTS-WL-G3"]
+    STICK -->|"Modbus TCP :502 (odczyt)"| ADDON["Dodatek hoymiles2mqtt (Python)"]
+    ADDON -->|"MQTT (Mosquitto)"| HA["Home Assistant (MQTT Discovery)"]
+    HA -.->|"opcjonalnie: zapis FC16 (tools/hoymiles_ems.py)"| STICK
 ```
 
 Dodatek to lokalny add-on HAOS: co 10 s czyta blok producenta (mapa w [`README.pl.md`](README.pl.md)), spłaszcza wynik do JSON-a, publikuje go do MQTT i ogłasza encje przez **MQTT Discovery** — nic nie trzeba wpisywać do `configuration.yaml`. Logika odczytu jest w `hoymiles_hit.py` z [strzempa/HoymilesMonitor](https://github.com/strzempa/HoymilesMonitor).
@@ -52,7 +55,7 @@ Kod jest w katalogu [`hoymiles2mqtt/`](hoymiles2mqtt), a to repozytorium jest **
    - po 3 błędach z rzędu → `availability = offline` (encje „niedostępne”),
    - po 6 błędach → szukaj sticka od nowa (zmiana adresu, restart sticka).
 
-Pełna dokumentacja dodatku: [`hoymiles2mqtt/DOCS.md`](hoymiles2mqtt/DOCS.md).
+Pełna dokumentacja dodatku: [`hoymiles2mqtt/DOCS.md`](hoymiles2mqtt/DOCS.md#polski).
 
 ## 4. Encje, które warto mieć
 
@@ -65,6 +68,7 @@ Pełna dokumentacja dodatku: [`hoymiles2mqtt/DOCS.md`](hoymiles2mqtt/DOCS.md).
 | moc baterii | 0x00C1 | **+ = rozładowanie, − = ładowanie**; rozbić na `ładowanie` i `rozładowanie` |
 | SOC | 0x009F | % |
 | napięcia / prądy faz, temperatury | sekcje 3.2–3.4 README, SunSpec 701 | jako encje diagnostyczne |
+| tryb EMS i ustawienia | FC03 306–311, 4300–4306 | odczyt: `tools/hoymiles_ems.py read` (sekcja 6 README) |
 
 **Prądy czytaj jako `s16`** — inaczej przy małych ujemnych prądach wyjdzie ~655 A.
 
@@ -112,16 +116,35 @@ entities:
 
 Nazwy encji zależą od Twojego dodatku — podmień na swoje.
 
-## 7. Dobre praktyki
+## 7. Sterowanie baterią lokalnie (opcjonalnie)
 
-- **Jeden klient Modbus.** Dodatek w HA = jedyny czytający.
+Od 12.2026 ustawienia EMS da się lokalnie **zapisywać** (sekcja 6 README). Typowy układ w Home Assistant:
+
+```mermaid
+flowchart LR
+    PRICE["strefa taryfy / cena rynkowa"] --> DEC{"co teraz?"}
+    SOC["SOC baterii"] --> DEC
+    FC["prognoza PV"] --> DEC
+    DEC -->|tanio| CH["4303 = cel, 4304 = moc, 4300 = 4"]
+    DEC -->|drogo| DIS["4305 = SOC końca, 4306 = moc, 4300 = 5"]
+    DEC -->|normalnie| SU["4301 = min. SOC, 4300 = 0"]
+    CH & DIS & SU --> WR["shell_command → tools/hoymiles_ems.py write …"]
+    WR --> RB["odczyt kontrolny + powiadomienie przy błędzie"]
+```
+
+- Wołaj `tools/hoymiles_ems.py` z `shell_command`, zapisuj tylko przy zmianie (kilka razy dziennie), zawsze sprawdzaj odczytem.
+- Zostaw S-Miles jako zapas: gdy stick przestanie odpowiadać, przełączysz tryb w aplikacji.
+
+## 8. Dobre praktyki
+
+- **Jeden klient Modbus.** Dodatek w HA = jedyny czytający (zapisujący musi ponawiać przy kolizji).
 - **Odrzucaj podejrzane próbki** (sieć 500 V, 24 Hz, prąd 655 A) zamiast je publikować.
 - Porównuj z S-Miles **w tej samej minucie** i przy dużym znanym obciążeniu.
 - Wyklucz z rekordera encje „śmieciowe” (np. chwilowa sprawność PV→AC) — dużo zapisów, mało wartości.
 - **Tryb AI** w S-Miles sam ładuje baterię z sieci (np. w tanich godzinach) i wieczorem sprzedaje ją do sieci. Duży pobór z sieci przy zerowym PV może być planem AI, nie błędem — przy automatyzacjach „nadwyżki PV” licz nadwyżkę jako eksport minus rozładowanie baterii i tylko przy PV > ~300 W.
-- Jeśli ładowanie z sieci obciąża fazy za bardzo (bezpiecznik), serwis Hoymiles może zmniejszyć **Max. Charging Power** (lokalnie tego nie ustawisz).
+- Jeśli ładowanie z sieci obciąża fazy za bardzo (bezpiecznik), zmniejsz moc ładowania: lokalnie rejestrem 4304 (ładowanie z sieci) / 306 (maks. bateria) albo przez serwis Hoymiles.
 
-## 8. Problemy
+## 9. Problemy
 
 | Objaw | Przyczyna / rozwiązanie |
 |---|---|
@@ -131,3 +154,4 @@ Nazwy encji zależą od Twojego dodatku — podmień na swoje.
 | zużycie domu w nocy za duże, ładowanie auta za małe | liczysz √(S²−Q²) z 0x005C–0x005E — to moc czynna, użyj 0x00B6 |
 | prąd ~655 A | prąd czytany bez znaku — użyj `s16` |
 | sieć nie zgadza się z licznikiem | sieć jest wyliczana (AC − dom); różnica ~65 W to pobór własny falownika |
+| zapis „nie udał się”, a wartość się zmieniła | użyto FC06 — stick go wykonuje bez odpowiedzi; zapisuj przez FC16 |
