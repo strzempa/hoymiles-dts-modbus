@@ -1,2 +1,0 @@
-hoymiles_ems
-hoymiles_mcp
