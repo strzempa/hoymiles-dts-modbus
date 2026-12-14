@@ -62,13 +62,14 @@ Dodatek liczy energię od momentu uruchomienia (falownik nie udostępnia licznik
    | --- | --- |
    | `host` | `auto` = szukanie po numerze seryjnym (ARP, potem skan podsieci). Jeśli masz rezerwację DHCP dla sticka, wpisz jego IP — start będzie natychmiastowy. |
    | `serial` | numer seryjny falownika (S/N z tabliczki albo z dziennika dodatku); gdy podany, znaleziony host jest potwierdzany po S/N. Puste = pierwszy znaleziony falownik SunSpec. |
+   | `hosts` | opcjonalna kolejność adresów sticka, np. `["192.168.1.50=kabel", "192.168.1.51=wifi"]` (stick ma osobne IP po kablu i po Wi-Fi). Wygrywa pierwszy, który odpowie, potem szukanie jak przy `auto`; z adresu niższego dodatek co ~5 min wraca na wyższy. Etykieta używanego adresu: encja „Połączenie falownika”. |
    | `interval` | co ile sekund odczyt; 10 s to dobry kompromis (stick odpowiada ~1 s na 2 transakcje) |
    | `device_name` | nazwa urządzenia w HA |
    | `base_topic` | stan idzie na `hoymiles/state`, dostępność na `hoymiles/availability` |
    | `log_level` | `debug` wypisuje każdy odczyt; potem wróć do `info` |
    | `mqtt_override` | zostaw `enabled: false` — dane brokera przychodzą z Supervisora. Włącz tylko, gdy broker jest poza HA. |
    | `ems.write` | `true` = wykonuj komendy z `<baza>/ems/set` i pokaż encje select/number; `false` = tylko odczyt ustawień |
-   | `ems.read_every` | co który cykl czytać ustawienia EMS (6 × 10 s = minuta; 0 = nigdy) |
+   | `ems.read_every` | co który cykl czytać ustawienia EMS (domyślnie 30 × 10 s = 5 min; 0 = nigdy) |
    | `ems.rated_power_w` | moc znamionowa falownika = 100 % rejestrów mocy (HIT-10L: 10000) |
    | `ems.min_soc` | podłoga SOC dla presetów `normal` i `discharge` |
    | `ems.charge_power_w` / `ems.discharge_power_w` | domyślna moc presetów `charge` / `discharge` |
@@ -326,13 +327,14 @@ The add-on counts energy from the moment it starts (the inverter doesn't expose 
    | --- | --- |
    | `host` | `auto` = search by serial number (ARP, then subnet scan). With a DHCP reservation for the stick, enter its IP — start-up is instant. |
    | `serial` | inverter serial number (S/N from the nameplate or the add-on log); when set, the host found is confirmed by S/N. Empty = the first SunSpec inverter found. |
+   | `hosts` | optional stick address priority, e.g. `["192.168.1.50=cable", "192.168.1.51=wifi"]` (the stick has separate IPs on Ethernet and Wi-Fi). The first one that answers wins, then the `auto` search; from a lower address the add-on returns to a higher one within ~5 min. The label in use: entity "Połączenie falownika". |
    | `interval` | read interval in seconds; 10 s is a good compromise (the stick answers ~1 s per 2 transactions) |
    | `device_name` | device name in HA |
    | `base_topic` | state goes to `hoymiles/state`, availability to `hoymiles/availability` |
    | `log_level` | `debug` prints every read; go back to `info` afterwards |
    | `mqtt_override` | leave `enabled: false` — broker credentials come from the Supervisor. Enable only for a broker outside HA. |
    | `ems.write` | `true` = execute commands from `<base>/ems/set` and expose select/number entities; `false` = only read the settings |
-   | `ems.read_every` | read the EMS settings every N cycles (6 × 10 s = one minute; 0 = never) |
+   | `ems.read_every` | read the EMS settings every N cycles (default 30 × 10 s = 5 min; 0 = never) |
    | `ems.rated_power_w` | inverter rated power = 100 % of the power registers (HIT-10L: 10000) |
    | `ems.min_soc` | SOC floor for the `normal` and `discharge` presets |
    | `ems.charge_power_w` / `ems.discharge_power_w` | default power of the `charge` / `discharge` presets |

@@ -2,6 +2,9 @@ configuration:
   host:
     name: Stick address
     description: IP of the DTS-WL-G3 stick, or "auto" to find it by serial number / MAC (ARP, then subnet scan).
+  hosts:
+    name: Stick addresses in order
+    description: 'Optional, e.g. "192.168.1.50=cable", "192.168.1.51=wifi". The first one that answers wins (then the auto search); the add-on returns to a higher one within ~5 min.'
   serial:
     name: Inverter serial number
     description: Confirms that the host found is your inverter. Empty = the first SunSpec inverter found.

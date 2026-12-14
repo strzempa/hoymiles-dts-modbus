@@ -2,6 +2,9 @@ configuration:
   host:
     name: Adres sticka
     description: IP sticka DTS-WL-G3 albo „auto” — szukanie po numerze seryjnym / MAC (ARP, potem skan podsieci).
+  hosts:
+    name: Adresy sticka w kolejności
+    description: 'Opcjonalnie, np. "192.168.1.50=kabel", "192.168.1.51=wifi". Wygrywa pierwszy, który odpowie (potem szukanie auto); na wyższy dodatek wraca sam w ~5 min.'
   serial:
     name: Numer seryjny falownika
     description: Potwierdza, że znaleziony host to Twój falownik. Puste = pierwszy znaleziony falownik SunSpec.

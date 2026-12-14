@@ -42,13 +42,13 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hoymiles_hit import (  # noqa: E402
     DEFAULT_PORT, DEFAULT_UNIT, KNOWN_SERIAL,
-    ModbusError, ModbusTCP, read_live, read_sunspec, resolve_host,
+    ModbusError, ModbusTCP, probe_serial, read_live, read_sunspec, resolve_host,
 )
 from hoymiles_forecast_ha import ForecastWorker, HourlyHistory  # noqa: E402
 from tariff_g13 import TariffG13, ZONE_EVENING, ZONE_MORNING, ZONE_OFFPEAK  # noqa: E402
 import hoymiles_ems as ems  # noqa: E402
 
-VERSION = "1.2.0"
+VERSION = "1.2.5"
 
 try:
     import paho.mqtt.client as mqtt
@@ -78,6 +78,9 @@ def parse_args(argv=None):
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     ap.add_argument("--host", default=env("HOYMILES_HOST", "auto"),
                     help="adres falownika albo 'auto' (szukanie po numerze seryjnym)")
+    ap.add_argument("--hosts", default=env("HOYMILES_HOSTS", ""),
+                    help="adresy sticka w kolejności ważności, np. '192.168.1.50=kabel,192.168.1.51=wifi'; "
+                         "pierwszy działający wygrywa, na wyższy wraca sam; gdy żaden nie odpowiada -- szukanie jak przy 'auto'")
     ap.add_argument("--port", type=int, default=env("HOYMILES_PORT", DEFAULT_PORT, int))
     ap.add_argument("--unit", type=int, default=env("HOYMILES_UNIT", DEFAULT_UNIT, int))
     ap.add_argument("--serial", default=env("HOYMILES_SERIAL", KNOWN_SERIAL),
@@ -135,7 +138,9 @@ def parse_args(argv=None):
                     help="pozwól pisać rejestry spoza obszaru EMS (306-311, 4300-4472)")
     ap.add_argument("--once", action="store_true",
                     help="jeden odczyt, wypisz JSON stanu i zakończ (bez MQTT)")
-    return ap.parse_args(argv)
+    args = ap.parse_args(argv)
+    args.host_list = parse_hosts(args.hosts)
+    return args
 
 
 # --------------------------------------------------------------------------- #
@@ -211,6 +216,7 @@ SENSORS = [
     ("inverter_state",    "Stan falownika",      None, None, None, "mdi:state-machine", "diagnostic"),
     ("power_limit_pct",   "Limit mocy",          None, "%", "measurement", "mdi:speedometer", "diagnostic"),
     ("inverter_host",     "Adres falownika",     None, None, None, "mdi:ip-network", "diagnostic"),
+    ("inverter_link",     "Połączenie falownika", None, None, None, "mdi:lan", "diagnostic"),
     ("poll_errors",       "Błędy odczytu z rzędu", None, None, "measurement", "mdi:alert-circle-outline", "diagnostic"),
     # --- taryfa G13 ---
     ("tariff_zone_label", "Strefa taryfy G13",   None, None, None, "mdi:clock-outline", None),
@@ -399,6 +405,7 @@ class Bridge:
             "model": "HIT-10L-G3",
         }
         self.connected = threading.Event()
+        self.inverter_ok = False
         self.stop = threading.Event()
         self.client = self._make_client()
 
@@ -428,7 +435,9 @@ class Bridge:
         if self.a.ems_write:
             client.subscribe(self.ems_set_topic, qos=1)
         self.publish_discovery()
-        client.publish(self.avail_topic, "online", qos=1, retain=True)
+        # 12.12.2026: "online" tylko gdy falownik faktycznie odpowiada -- inaczej po restarcie dodatku bez
+        # sticka HA pokazywał stare wartości (np. zużycie domu sprzed awarii) jako aktualne.
+        client.publish(self.avail_topic, "online" if self.inverter_ok else "offline", qos=1, retain=True)
         self.connected.set()
 
     def _on_disconnect(self, client, userdata, *rest):
@@ -449,7 +458,7 @@ class Bridge:
         if msg.topic == self.ha_status_topic and msg.payload.decode(errors="ignore") == "online":
             log.info("Home Assistant wystartował -- ponawiam discovery")
             self.publish_discovery()
-            client.publish(self.avail_topic, "online", qos=1, retain=True)
+            client.publish(self.avail_topic, "online" if self.inverter_ok else "offline", qos=1, retain=True)
 
     def connect(self):
         while not self.stop.is_set():
@@ -605,6 +614,7 @@ class Bridge:
         self.client.publish(self.forecast_topic, json.dumps(forecast, ensure_ascii=False), qos=1, retain=True)
 
     def publish_availability(self, online):
+        self.inverter_ok = bool(online)
         self.client.publish(self.avail_topic, "online" if online else "offline", qos=1, retain=True)
 
     def close(self):
@@ -621,11 +631,50 @@ class Bridge:
 # pętla główna
 # --------------------------------------------------------------------------- #
 
+def parse_hosts(spec):
+    """'192.168.1.50=kabel,192.168.1.51=wifi' -> [('192.168.1.50', 'kabel'), ('192.168.1.51', 'wifi')]"""
+    out = []
+    for part in (spec or "").replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        addr, _, label = part.partition("=")
+        out.append((addr.strip(), label.strip() or addr.strip()))
+    return out
+
+
+def link_label(args, host):
+    for addr, label in args.host_list:
+        if addr == host:
+            return label
+    return "inny adres"
+
+
+def probe_preferred(args, hosts):
+    """Pierwszy z `hosts` (w kolejności), który odpowiada numerem seryjnym falownika, albo None.
+    Jedna transakcja na adres -- to ten sam stick, a pętla jest jedynym klientem, więc nie ma kolizji."""
+    for addr, label in hosts:
+        found = probe_serial(addr, args.port, args.unit, timeout=3.0, attempts=2)
+        if found and (not args.serial or found == args.serial):
+            return addr
+        log.debug("priorytet: %s (%s) nie odpowiada (%r)", addr, label, found)
+    return None
+
+
 def find_inverter(args, stop):
-    """resolve_host() aż do skutku -- falownik może być jeszcze offline po zaniku prądu."""
+    """resolve_host() aż do skutku -- falownik może być jeszcze offline po zaniku prądu.
+    Z `hosts`: najpierw te adresy w kolejności (np. kabel przed Wi-Fi), potem szukanie jak przy 'auto'."""
     hint = None if args.host in (None, "", "auto") else args.host
     delay = 15
+    if args.host_list:
+        log.info("szukam falownika; kolejność: %s, potem cała sieć",
+                 ", ".join(f"{a} ({l})" for a, l in args.host_list))
     while not stop.is_set():
+        if args.host_list:
+            addr = probe_preferred(args, args.host_list)
+            if addr:
+                log.info("falownik pod %s:%d (%s)", addr, args.port, link_label(args, addr))
+                return addr
         try:
             addr = resolve_host(hint, serial=args.serial or None, port=args.port, unit=args.unit,
                                 verbose=True)
@@ -634,7 +683,8 @@ def find_inverter(args, stop):
         except ModbusError as exc:
             log.error("%s -- kolejna próba za %d s", exc, delay)
             stop.wait(delay)
-            delay = min(delay * 2, 300)
+            # z listą adresów sprawdzamy częściej (to tylko 1 transakcja na adres); pełne szukanie i tak jest w resolve_host
+            delay = min(delay * 2, 120 if args.host_list else 300)
     return None
 
 
@@ -755,6 +805,7 @@ def run(args):
             live = read_live(mb)
             ts = time.time()
             flat = flatten(live, sunspec, mb.host, 0)
+            flat["inverter_link"] = link_label(args, mb.host)
             flat.update(meter.update(ts, flat))
             meter.save()
             if history is not None:
@@ -768,6 +819,19 @@ def run(args):
 
             errors = 0
             cycle += 1
+
+            # Działamy na adresie niższym w kolejności (np. Wi-Fi) -- co ~5 min sprawdź wyższe (kabel)
+            # i wróć na nie, gdy odpowiadają. Odczyt już się udał, więc stick jest wolny do następnego cyklu.
+            if args.host_list and cycle % 30 == 0:
+                addrs = [a for a, _l in args.host_list]
+                idx = addrs.index(mb.host) if mb.host in addrs else len(addrs)
+                if idx > 0:
+                    better = probe_preferred(args, args.host_list[:idx])
+                    if better:
+                        log.info("przełączam z %s (%s) na %s (%s)", mb.host, link_label(args, mb.host),
+                                 better, link_label(args, better))
+                        mb = ModbusTCP(better, args.port, args.unit, timeout=5.0)
+                        stick = ems.Stick(better, args.port, args.unit)
             if available is not True:
                 bridge.publish_availability(True)
                 available = True
