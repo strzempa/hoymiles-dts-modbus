@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.5 — 13.12.2026
+- 🇬🇧 **Stick address priority (`hosts`).** The DTS-WL-G3 has two interfaces (Ethernet and Wi-Fi), each with its own IP. List them in order, e.g. `["192.168.1.50=cable", "192.168.1.51=wifi"]`: the first one that answers with the inverter's serial number wins, then the usual `auto` search. While running on a lower-priority address the add-on checks the higher ones every ~5 min and switches back by itself. New diagnostic entity "Połączenie falownika" (connection) shows the label of the address in use. Empty list = previous behaviour.
+- 🇵🇱 **Kolejność adresów sticka (`hosts`).** DTS-WL-G3 ma dwa interfejsy (kabel i Wi-Fi), każdy z własnym IP. Wpisz je w kolejności, np. `["192.168.1.50=kabel", "192.168.1.51=wifi"]`: wygrywa pierwszy, który odpowie numerem seryjnym falownika, potem zwykłe szukanie jak przy `auto`. Na adresie niższym w kolejności dodatek co ~5 min sprawdza wyższe i sam na nie wraca. Nowa encja diagnostyczna „Połączenie falownika” pokazuje etykietę używanego adresu. Pusta lista = jak dotąd.
+
+## 1.2.3 — 12.12.2026
+- 🇬🇧 Less load on the stick: EMS settings are read every 30 cycles by default (`ems.read_every: 30`, 5 min at 10 s), was 6 (1 min). The stick serves one Modbus client and drops off the network more easily under frequent transactions. Commands still read back their result immediately.
+- 🇵🇱 Mniejsze obciążenie sticka: ustawienia EMS domyślnie co 30 cykli (`ems.read_every: 30`, 5 min przy 10 s), było 6 (1 min). Stick obsługuje jednego klienta Modbus i przy częstych transakcjach łatwiej wypada z sieci. Komendy nadal od razu odczytują wynik.
+
+## 1.2.2 — 12.12.2026
+- 🇬🇧 Availability now follows the inverter: after an add-on restart without a reachable stick the entities stay `unavailable` instead of showing the last values as current.
+- 🇵🇱 Dostępność odpowiada faktycznemu stanowi falownika: po restarcie dodatku bez działającego sticka encje są `unavailable`, a nie pokazują ostatnich wartości jako aktualnych.
+
 ## 1.2.1 — 11.12.2026
 - 🇬🇧 `<base>/ems/result` now carries `before` (old values of the written registers) and `source` (optional `"source"` field of the command, e.g. `mcp`) — enough to keep a human-readable change history in Home Assistant. `hoymiles-mcp` tags its commands with `source: mcp`.
 - 🇵🇱 `<baza>/ems/result` zawiera teraz `before` (poprzednie wartości zapisanych rejestrów) i `source` (opcjonalne pole `"source"` komendy, np. `mcp`) — wystarczy do czytelnej historii zmian w Home Assistant. `hoymiles-mcp` oznacza swoje komendy `source: mcp`.

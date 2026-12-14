@@ -4,6 +4,8 @@ set -e
 
 export HOYMILES_HOST="$(bashio::config 'host')"
 export HOYMILES_SERIAL="$(bashio::config 'serial' '')"
+# adresy sticka w kolejności (np. kabel, Wi-Fi) -> "a=etykieta,b=etykieta"
+export HOYMILES_HOSTS="$(jq -r '(.hosts // []) | join(",")' /data/options.json)"
 export POLL_INTERVAL="$(bashio::config 'interval')"
 export DEVICE_NAME="$(bashio::config 'device_name')"
 export MQTT_BASE_TOPIC="$(bashio::config 'base_topic')"
