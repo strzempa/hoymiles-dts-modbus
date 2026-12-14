@@ -149,6 +149,37 @@ class Stick:
             raise ModbusError("write %d=%d not acknowledged" % (reg, value))
 
 
+class SharedStick:
+    """1.2.6: EMS reads and writes through the bridge's own Modbus client (one transaction counter, one pace)
+    instead of a second set of connections. `client` needs read(fc, start, count) and write_register(reg, value);
+    its errors come back as this module's ModbusError, retried like Stick does when the stick is busy."""
+
+    def __init__(self, client, tries=3):
+        self.client, self.tries = client, tries
+
+    @property
+    def host(self):
+        return self.client.host
+
+    def _call(self, fn, *args):
+        last = None
+        for i in range(self.tries):
+            try:
+                return fn(*args)
+            except Exception as e:  # noqa: BLE001 -- the client's own ModbusError class
+                if "exception" in str(e):
+                    raise ModbusError(str(e)) from None  # a real Modbus exception: not retried
+                last = e
+            time.sleep(1.5 + i)
+        raise ModbusError("no answer from the stick: %s" % last)
+
+    def read(self, start, n):
+        return list(self._call(self.client.read, 3, start, n))
+
+    def write(self, reg, value):
+        self._call(self.client.write_register, reg, value)
+
+
 # -- conversions ---------------------------------------------------------------------------------
 def watts_to_reg(watts, rated_w=None):
     rated_w = rated_w or RATED_W
@@ -331,7 +362,9 @@ def apply(st, changes, allow_any=False, before=None, settle=2.0):
             time.sleep(1.0)
     if written:
         time.sleep(settle)
-    after = read_all(st, blocks)
+        after = read_all(st, blocks)
+    else:
+        after = before  # 1.2.6: nothing written, nothing to read back -- saves a round of transactions
     bad = {r: after.get(r) for r, v in changes.items() if after.get(r) != v}
     return {"ok": not bad, "written": {str(r): v for r, v in written.items()},
             "mismatch": {str(r): v for r, v in bad.items()}, "before": before, "after": after}

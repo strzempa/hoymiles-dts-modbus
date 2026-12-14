@@ -68,6 +68,10 @@ class ModbusError(Exception):
     pass
 
 
+class _StaleReply(ModbusError):
+    """A reply that belongs to an earlier transaction (late answer from the serial side)."""
+
+
 class ModbusTCP:
     """Minimal Modbus TCP client.
 
@@ -78,18 +82,95 @@ class ModbusTCP:
 
     MAX_REGS = 100  # the stick truncates or stalls above ~100 registers
 
+    # 1.2.6: the stick bridges TCP to the inverter's serial bus and hands a late serial reply to whichever
+    # socket comes next, so back-to-back connections see each other's answers ("reply out of step",
+    # "wrong function"). Keep a short gap between connections and, when the reply belongs to an earlier
+    # transaction, drop it and ask once more instead of losing the whole sample.
+    MIN_GAP = 0.25   # seconds between closing one connection and opening the next
+    STALE_RETRIES = 1
+
     def __init__(self, host, port=DEFAULT_PORT, unit=DEFAULT_UNIT, timeout=5.0):
         self.host, self.port, self.unit, self.timeout = host, port, unit, timeout
         self._tid = 0
+        self._last = 0.0
 
     def _transact(self, fc, start, count):
+        for attempt in range(self.STALE_RETRIES + 1):
+            try:
+                return self._transact_once(fc, start, count)
+            except _StaleReply as exc:
+                if attempt >= self.STALE_RETRIES:
+                    raise ModbusError(str(exc)) from None
+                time.sleep(1.0)
+
+    def write_register(self, reg, value):
+        """FC16 for one holding register (what the HIT accepts for EMS settings), checked against the echo."""
+        body = self._exchange(struct.pack(">BHHBH", 16, reg, 1, 2, value), 16, f"reg={reg}")
+        if len(body) < 5 or struct.unpack(">HH", body[1:5]) != (reg, 1):
+            raise ModbusError(f"write {reg}={value} not acknowledged")
+
+    def _exchange(self, pdu, fc, what):
+        """Single request on its own connection, for writes: same pacing, tid check and one stale retry."""
+        for attempt in range(self.STALE_RETRIES + 1):
+            self._tid = (self._tid + 1) & 0xFFFF
+            adu = struct.pack(">HHHB", self._tid, 0, len(pdu) + 1, self.unit) + pdu
+            sock = self._open()
+            try:
+                sock.sendall(adu)
+                header = self._recv(sock, 6, "header")
+                tid, _proto, length = struct.unpack(">HHH", header)
+                body = self._recv(sock, length, "body")
+            except socket.timeout as exc:
+                raise ModbusError(f"timeout (fc={fc} {what})") from exc
+            except OSError as exc:
+                raise ModbusError(f"{exc.strerror or exc} (fc={fc} {what})") from exc
+            finally:
+                self._close(sock)
+            if body[1] & 0x80:
+                raise ModbusError(f"modbus exception {body[2]} (fc={fc} {what})")
+            if tid != self._tid or body[1] != fc:
+                if attempt >= self.STALE_RETRIES:
+                    raise ModbusError(f"reply out of step (want tid {self._tid}/fc {fc}, got {tid}/fc {body[1]})")
+                time.sleep(1.0)
+                continue
+            return body[1:]
+        raise ModbusError("unreachable")
+
+    def _open(self):
+        wait = self._last + self.MIN_GAP - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            return socket.create_connection((self.host, self.port), timeout=self.timeout)
+        except OSError as exc:
+            self._last = time.monotonic()
+            raise ModbusError(f"cannot reach {self.host}:{self.port} ({exc})") from exc
+
+    def _close(self, sock):
+        try:
+            sock.close()
+        finally:
+            self._last = time.monotonic()
+
+    @staticmethod
+    def _recv(sock, n, part):
+        data = b""
+        while len(data) < n:
+            chunk = sock.recv(n - len(data))
+            if not chunk:
+                if part == "header":
+                    raise ModbusError("connection closed mid-header")
+                break
+            data += chunk
+        if len(data) < 2:
+            raise ModbusError("short reply")
+        return data
+
+    def _transact_once(self, fc, start, count):
         self._tid = (self._tid + 1) & 0xFFFF
         pdu = struct.pack(">BHH", fc, start, count)
         adu = struct.pack(">HHHB", self._tid, 0, len(pdu) + 1, self.unit) + pdu
-        try:
-            sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
-        except OSError as exc:
-            raise ModbusError(f"cannot reach {self.host}:{self.port} ({exc})") from exc
+        sock = self._open()
         try:
             sock.sendall(adu)
             header = b""
@@ -117,10 +198,10 @@ class ModbusTCP:
             # impossible readings (mains at 500 V, grid at 24 Hz) rather than as
             # an error. Losing the sample is always better than logging a lie.
             if tid != self._tid:
-                raise ModbusError(
+                raise _StaleReply(
                     f"reply out of step (want tid {self._tid}, got {tid})")
             if body[1] != fc:
-                raise ModbusError(
+                raise _StaleReply(
                     f"reply for the wrong function (want {fc}, got {body[1]})")
             if len(body) != length:
                 raise ModbusError(
@@ -145,7 +226,7 @@ class ModbusTCP:
             raise ModbusError(f"{exc.strerror or exc} "
                               f"(fc={fc} start={start} count={count})") from exc
         finally:
-            sock.close()
+            self._close(sock)
 
     def read(self, fc, start, count):
         """Read `count` registers, chunking to stay inside the device limit."""

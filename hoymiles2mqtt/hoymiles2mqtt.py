@@ -48,7 +48,7 @@ from hoymiles_forecast_ha import ForecastWorker, HourlyHistory  # noqa: E402
 from tariff_g13 import TariffG13, ZONE_EVENING, ZONE_MORNING, ZONE_OFFPEAK  # noqa: E402
 import hoymiles_ems as ems  # noqa: E402
 
-VERSION = "1.2.5"
+VERSION = "1.2.6"
 
 try:
     import paho.mqtt.client as mqtt
@@ -734,7 +734,7 @@ def run(args):
         log.info("prognoza włączona dla %.4f, %.4f", args.lat, args.lon)
 
     mb = None
-    stick = None          # klient zapisu EMS (ten sam stick, te same połączenia na zmianę z odczytem)
+    stick = None          # 1.2.6: zapis EMS przez TEN SAM klient Modbus co odczyt (jeden licznik transakcji, jedno tempo)
     sunspec_cache = {}
     sunspec = None
     errors = 0
@@ -742,8 +742,9 @@ def run(args):
     available = None  # None = jeszcze nic nie wysłano
     last_soc = [None]
 
-    def ems_refresh():
-        regs = ems.read_all(stick, pause=0.3)
+    def ems_refresh(regs=None):
+        if regs is None:
+            regs = ems.read_all(stick, pause=0.3)
         state = ems.describe(regs, args.rated_w, args.min_soc)
         state["write_enabled"] = bool(args.ems_write)
         state["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
@@ -753,6 +754,7 @@ def run(args):
     def ems_command(payload):
         res = {"request": payload.decode("utf-8", "replace") if isinstance(payload, bytes) else str(payload),
                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        after = None
         try:
             cmd = ems.parse_command(payload)
             if cmd.get("source"):
@@ -763,6 +765,7 @@ def run(args):
                                         args.charge_power_w, args.discharge_power_w)
             log.info("EMS: komenda %s -> %s", res["request"], changes)
             r = ems.apply(stick, changes, allow_any=args.ems_allow_any)
+            after = r.get("after")
             res.update(ok=r["ok"], written=r["written"], mismatch=r["mismatch"],
                        before={k: r["before"].get(int(k)) for k in r["written"]})
             if not r["ok"]:
@@ -775,7 +778,8 @@ def run(args):
             res.update(ok=False, error=f"Modbus: {exc}")
             log.error("EMS: zapis nieudany: %s", exc)
         try:
-            res["state"] = ems_refresh()
+            # 1.2.6: stan z odczytu kontrolnego apply() -- bez kolejnej rundy odczytów sticka
+            res["state"] = ems_refresh(after)
         except ems.ModbusError as exc:
             log.warning("EMS: odczyt po komendzie nieudany: %s", exc)
         bridge.publish_ems_result(res)
@@ -788,7 +792,7 @@ def run(args):
                 if host is None:
                     break
                 mb = ModbusTCP(host, args.port, args.unit, timeout=5.0)
-                stick = ems.Stick(host, args.port, args.unit)
+                stick = ems.SharedStick(mb)
                 sunspec_cache = {}
 
             if cycle % max(args.sunspec_every, 1) == 0 or "chain" not in sunspec_cache:
@@ -831,7 +835,7 @@ def run(args):
                         log.info("przełączam z %s (%s) na %s (%s)", mb.host, link_label(args, mb.host),
                                  better, link_label(args, better))
                         mb = ModbusTCP(better, args.port, args.unit, timeout=5.0)
-                        stick = ems.Stick(better, args.port, args.unit)
+                        stick = ems.SharedStick(mb)
             if available is not True:
                 bridge.publish_availability(True)
                 available = True
