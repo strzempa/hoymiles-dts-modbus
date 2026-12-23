@@ -398,12 +398,12 @@ S-Miles nie dolicza do domu ~65 W poboru własnego falownika — drobne różnic
 | 0x0033 | moc baterii (kopia, ±12 W) | W, `s16` (z 0x0032 jako `s32`) | ✅ |
 | **0x009F** | **SOC** | % | ✅ (10–100; zgadza się z S-Miles) |
 | 0x00B4 | SOC (kopia) | % | ✅ |
-| 0x003A / 0x003B | napięcie baterii / szyny DC | V ×0.1 (380–452 V) | 🟡 |
-| 0x003C | suma 0x003A + 0x003B (napięcie szyny DC?) | V ×0.1 | 🟡 |
-| 0x00D3 / 0x00D4 / 0x00F1 | kolejne kopie napięcia baterii | V ×0.1 | 🟡 |
-| 0x0031 | ±15 800, `r = 1,00` z mocą baterii (z 0x0030 jako `s32`) → **prąd baterii**? | ? | ❓ |
+| **0x002E** | **napięcie baterii** (50,0–57,1 V) | V ×0.1 | ✅ rośnie przy ładowaniu, siada przy rozładowaniu |
+| **0x0031** | **prąd baterii** (±158 A) | A ×0.01, `s32` z 0x0030 | ✅ dodatni = rozładowanie; 0x002E × 0x0031 = 0x0033 (mediana stosunku 1,0004 na 139 840 próbkach) |
+| 0x003A / 0x003B | napięcie szyny DC; nie baterii: razy prąd baterii daje 7,7 × moc baterii | V ×0.1 (380–452 V) | 🟡 |
+| 0x003C | suma 0x003A + 0x003B | V ×0.1 | 🟡 |
+| 0x00D3 / 0x00D4 / 0x00F1 | podążają za 0x003A, wyższe o 1,6–3,1 V | V ×0.1 | 🟡 |
 | 0x00A4 | 0–8546, rośnie z SOC (r = 0,82) → **energia w baterii [Wh]**? | ? | ❓ |
-| 0x002E | 500–571, koreluje z SOC (r = 0,87) | ? | ❓ |
 | 0x0024 | 283–389, koreluje z SOC (r = 0,76) → **temperatura baterii ×0,1 °C**? | ? | ❓ |
 
 Jak ustalono moc baterii: zrzut całego bloku przez zachód słońca. 0x00C1 śledzi (AC − PV × 0,95) z r = 0,9999 przez cały wieczorny rozładunek, stoi na 0 przy pełnej i bezczynnej baterii, a stosunek do strony AC jest stały (≈ 92 % — straty DC→AC). Przy ładowaniu jest ujemna, a każdy wzrost SOC w danych przypada na wartość ujemną.
@@ -460,7 +460,7 @@ Jak ustalono moc baterii: zrzut całego bloku przez zachód słońca. 0x00C1 śl
 ## 5. Do zrobienia
 
 - Znaleźć liczniki energii (dziennej / całkowitej) — kandydaci 0x0079–0x007B.
-- Potwierdzić prąd baterii (0x0030:0x0031), energię w baterii (0x00A4) i temperatury (0x0024, 0x0067–0x0069, 0x0071–0x0073) — porównać z S-Miles w tej samej minucie.
+- Potwierdzić energię w baterii (0x00A4) i temperatury (0x0024, 0x0067–0x0069, 0x0071–0x0073) — porównać z S-Miles w tej samej minucie.
 - Rozszyfrować słowa stanu 0x0005, 0x0019, 0x0025, 0x00F2–0x00F4 (zmiana trybu w S-Miles i obserwacja bloku).
 - Sprawdzić, czy istnieją rejestry poza 0x00FF i inne przestrzenie (FC 0x03 poniżej 40000).
 - ~~Ustalić, czy tryb pracy i parametry baterii są widoczne lokalnie~~ — tak, i da się je zapisać (sekcja 6).

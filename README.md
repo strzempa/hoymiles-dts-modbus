@@ -398,12 +398,12 @@ S-Miles does not add the inverter's own ~65 W consumption to the house — small
 | 0x0033 | battery power (copy, ±12 W) | W, `s16` (with 0x0032 as `s32`) | ✅ |
 | **0x009F** | **SOC** | % | ✅ (10–100; matches S-Miles) |
 | 0x00B4 | SOC (copy) | % | ✅ |
-| 0x003A / 0x003B | battery / DC bus voltage | V ×0.1 (380–452 V) | 🟡 |
-| 0x003C | sum of 0x003A + 0x003B (DC bus voltage?) | V ×0.1 | 🟡 |
-| 0x00D3 / 0x00D4 / 0x00F1 | more copies of battery voltage | V ×0.1 | 🟡 |
-| 0x0031 | ±15,800, `r = 1.00` with battery power (with 0x0030 as `s32`) → **battery current**? | ? | ❓ |
+| **0x002E** | **battery voltage** (50.0–57.1 V) | V ×0.1 | ✅ rises while charging, sags while discharging |
+| **0x0031** | **battery current** (±158 A) | A ×0.01, `s32` with 0x0030 | ✅ positive = discharging; 0x002E × 0x0031 = 0x0033 (median ratio 1.0004 in 139,840 samples) |
+| 0x003A / 0x003B | DC bus voltage; not the battery: times the battery current it gives 7.7 × the battery power | V ×0.1 (380–452 V) | 🟡 |
+| 0x003C | sum of 0x003A + 0x003B | V ×0.1 | 🟡 |
+| 0x00D3 / 0x00D4 / 0x00F1 | follow 0x003A, 1.6–3.1 V higher | V ×0.1 | 🟡 |
 | 0x00A4 | 0–8546, grows with SOC (r = 0.82) → **energy stored in the battery [Wh]**? | ? | ❓ |
-| 0x002E | 500–571, correlates with SOC (r = 0.87) | ? | ❓ |
 | 0x0024 | 283–389, correlates with SOC (r = 0.76) → **battery temperature ×0.1 °C**? | ? | ❓ |
 
 How battery power was established: a dump of the whole block across sunset. 0x00C1 tracks (AC − PV × 0.95) with r = 0.9999 through the whole evening discharge, stays at 0 when the battery is full and idle, and the ratio to the AC side is constant (≈ 92 % — DC→AC losses). It is negative while charging, and every SOC increase in the data falls on a negative value.
@@ -460,7 +460,7 @@ How battery power was established: a dump of the whole block across sunset. 0x00
 ## 5. To do
 
 - Find the energy counters (daily / total) — candidates 0x0079–0x007B.
-- Confirm battery current (0x0030:0x0031), stored energy (0x00A4) and temperatures (0x0024, 0x0067–0x0069, 0x0071–0x0073) — compare with S-Miles in the same minute.
+- Confirm stored energy (0x00A4) and temperatures (0x0024, 0x0067–0x0069, 0x0071–0x0073) — compare with S-Miles in the same minute.
 - Decode status words 0x0005, 0x0019, 0x0025, 0x00F2–0x00F4 (change the mode in S-Miles and watch the block).
 - Check whether registers exist beyond 0x00FF and in other spaces (FC 0x03 below 40000).
 - ~~Establish whether the working mode and battery parameters are visible locally~~ — yes, and writable (section 6).

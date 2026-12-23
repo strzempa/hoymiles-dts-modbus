@@ -988,7 +988,13 @@ def read_live(mb):
             "_confidence": "SOC tentative; power confirmed in both directions",
             "soc_pct": r[0x009F],
             "soc_pct_alt": r[0x00B4],
-            "voltage_v": v(0x003A),
+            # 0x002E, not 0x003A (used until 1.2.6). On 139 840 samples of
+            # raw_block.csv 0x002E * current (0x0030:0x0031, 0.01 A) equals the
+            # battery power 0x0033: median ratio 1.0004. It rises while charging,
+            # sags while discharging and stays within 50-57 V, a 16-cell LFP
+            # pack. 0x003A (380-452 V) gives 7.7 times the power and climbs with
+            # the sun: the high-voltage DC bus, kept under tentative.dc_v.
+            "voltage_v": v(0x002E),
             # 0x00C1 tracks (ac_output - pv*0.95) at r=0.9999 over a full evening
             # discharge, sits at exactly 0 while the pack is full and idle, and
             # runs 8.9% above the AC-side figure at every load -- a ratio, not an
